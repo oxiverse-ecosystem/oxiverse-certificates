@@ -231,7 +231,7 @@ export async function holderRegisterOptions(
 ) {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/register/options`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({ recipient_user_id: recipientUserId, recipient_name: recipientName }),
   });
   return jsonOrThrow(res);
@@ -244,7 +244,7 @@ export async function holderRegister(
 ) {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/register`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({ recipient_user_id: recipientUserId, recipient_name: recipientName, credential }),
   });
   return jsonOrThrow(res);
@@ -253,7 +253,7 @@ export async function holderRegister(
 export async function holderLoginOptions(recipientUserId: string) {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/login/options`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({ recipient_user_id: recipientUserId }),
   });
   return jsonOrThrow(res);
@@ -266,7 +266,7 @@ export async function holderLoginVerify(
 ): Promise<HolderVerifyResult> {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/login/verify`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({
       recipient_user_id: recipientUserId,
       certificate_id: certificateId,
@@ -315,7 +315,7 @@ export async function listHolderCertificates(recipientUserId: string): Promise<C
 export async function holderRegisterOptionsSession(): Promise<any> {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/register/options`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({}),
   });
   return jsonOrThrow(res);
@@ -324,7 +324,7 @@ export async function holderRegisterOptionsSession(): Promise<any> {
 export async function holderRegisterSession(credential: unknown): Promise<any> {
   const res = await apiFetch(`${API_BASE}/holder/webauthn/register`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: await authHeader() },
     body: JSON.stringify({ credential }),
   });
   return jsonOrThrow(res);
