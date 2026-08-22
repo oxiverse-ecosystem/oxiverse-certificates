@@ -44,17 +44,19 @@ RP_NAME = "Oxiverse Certificates"
 
 
 def _rp_id() -> str:
-    # derive from verify_base_url host; default localhost for dev.
+    # Derive from the configured WebAuthn origin host. For dev this is
+    # localhost (so the browser ceremony on http://localhost:3001 works);
+    # in prod it is verify.oxiverse.com.
     from urllib.parse import urlparse
 
-    host = urlparse(settings.verify_base_url).hostname or "localhost"
+    host = urlparse(settings.webauthn_origin).hostname or "localhost"
     return host
 
 
 def _origin() -> str:
-    # Browser origin that performs the WebAuthn ceremony.
-    # Dev: the Next.js dev server (http://localhost:3001). Prod: verify site.
-    return os.environ.get("WEBAUTHN_ORIGIN", "http://localhost:3001")
+    # Browser origin that performs the WebAuthn ceremony. Must match the page
+    # the user is on (dev: Next.js dev server; prod: verify site).
+    return settings.webauthn_origin
 
 
 def _now_iso() -> str:

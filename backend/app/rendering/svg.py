@@ -44,6 +44,8 @@ _PLACEHOLDERS = {
     "{{status_label}}": "status_label",
     "{{achievement_title}}": "achievement_title",
     "{{achievement_description}}": "achievement_description",
+    "{{VALID_FROM}}": "valid_from",
+    "{{EXPIRES_AT}}": "expires_at",
 }
 
 _QR_BOX_RE = re.compile(

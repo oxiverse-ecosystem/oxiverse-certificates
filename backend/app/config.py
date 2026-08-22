@@ -46,6 +46,14 @@ class Settings(BaseSettings):
 
     verify_base_url: str = "https://verify.oxiverse.com"
 
+    # WebAuthn RP origin. In prod this is the public verify site
+    # (https://verify.oxiverse.com). In local dev the browser ceremony runs on
+    # the Next.js dev origin (http://localhost:3001), and WebAuthn requires the
+    # RP ID to be a registrable-domain *suffix* of the origin host — so for
+    # localhost dev we MUST set this to the dev origin (rp_id becomes
+    # "localhost"), NOT verify.oxiverse.com (which is not a suffix of localhost).
+    webauthn_origin: str = "http://localhost:3001"
+
     # Supabase Auth (Phase 5). All optional: if unset, the backend runs in PoC
     # mode using the dev admin bearer token and placeholder profiles.
     supabase_url: str = ""

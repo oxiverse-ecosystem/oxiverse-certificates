@@ -35,6 +35,8 @@ from app.schemas import (
     RevokeRequest,
     SuspendRequest,
     VerificationResult,
+    InternsIn,
+    InternSummary,
 )
 from app.security.auth import require_admin, require_admin_flex, require_holder
 from app.auth_supabase import get_holder_identity
@@ -145,6 +147,115 @@ def admin_restore(certificate_id: str, db: Session = Depends(get_db),
     return {"status": "ACTIVE", "certificate_id": certificate_id}
 
 
+# --- Intern account management (admin creates intern accounts) ------------
+import secrets as _secrets
+import string as _string
+
+_INTERN_PW_ALPHABET = _string.ascii_letters + _string.digits + "!@#%^&*-_=+"
+
+
+def _gen_intern_password() -> str:
+    return "".join(_secrets.choice(_INTERN_PW_ALPHABET) for _ in range(24))
+
+
+def _write_intern_secret(email: str, pw: str) -> str:
+    """Append generated intern creds to the gitignored secrets file. Returns path."""
+    from pathlib import Path
+
+    out_dir = Path(__file__).resolve().parent.parent / "scripts" / "secrets"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "initial_admin_passwords.txt"
+    line = f"{email}   {pw}   [intern]"
+    # Append (don't overwrite) so admin + intern creds coexist.
+    with open(out_path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    return str(out_path)
+
+
+@app.post("/admin/interns")
+def create_intern(body: InternsIn, db: Session = Depends(get_db),
+                  _admin: str = Depends(require_admin_flex)):
+    """Admin creates an intern: Supabase auth user + Oxiverse profile (usr_… id).
+
+    The generated password is written to a gitignored secrets file and returned
+    ONCE in the response (never persisted in the DB). Admin shares it with the
+    intern out-of-band.
+    """
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase not configured; cannot create intern accounts.",
+        )
+    import requests
+
+    email = body.email.strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="email required")
+    # 1. Create the Supabase auth user (service-role key bypasses RLS + allowlist
+    #    on the admin API, but we still gate on our own admin auth above).
+    pw = _gen_intern_password()
+    headers = {
+        "Authorization": f"Bearer {settings.supabase_service_role_key}",
+        "apikey": settings.supabase_service_role_key,
+        "Content-Type": "application/json",
+    }
+    r = requests.post(
+        f"{settings.supabase_url.rstrip('/')}/auth/v1/admin/users",
+        headers=headers,
+        json={"email": email, "password": pw, "email_confirm": True,
+              "user_metadata": {"role": "intern", "display_name": body.name}},
+        timeout=30,
+    )
+    if r.status_code not in (200, 201):
+        # 422 often = already exists; surface cleanly.
+        raise HTTPException(
+            status_code=400,
+            detail=f"Supabase user creation failed ({r.status_code}): {r.text[:200]}",
+        )
+    auth_id = r.json().get("id")
+    if not auth_id:
+        raise HTTPException(status_code=400, detail="Supabase did not return a user id.")
+    # 2. Link a profile with the REAL uuid + a generated usr_… recipient id.
+    recipient_user_id = f"usr_{_secrets.token_hex(6)}"
+    existing = db.query(models.Profile).filter_by(id=auth_id).first()
+    if not existing:
+        db.add(models.Profile(
+            id=auth_id,
+            recipient_user_id=recipient_user_id,
+            display_name=body.name,
+        ))
+    else:
+        existing.recipient_user_id = existing.recipient_user_id or recipient_user_id
+        existing.display_name = body.name
+    db.commit()
+    # 3. Audit + persist the generated password (gitignored).
+    svc.log_audit(db, "intern.created", None, _admin, {"email": email,
+                                                       "recipient_user_id": recipient_user_id})
+    secret_path = _write_intern_secret(email, pw)
+    return {
+        "email": email,
+        "recipient_user_id": recipient_user_id,
+        "display_name": body.name,
+        "password": pw,  # returned ONCE; not stored in DB
+        "secret_file": secret_path,
+    }
+
+
+@app.get("/admin/interns", response_model=list[InternSummary])
+def list_interns(db: Session = Depends(get_db), _admin: str = Depends(require_admin_flex)):
+    """List intern profiles (all profiles linked to auth users)."""
+    rows = db.query(models.Profile).order_by(models.Profile.created_at.desc()).all()
+    return [
+        InternSummary(
+            email="",  # never expose email in the listing payload by default
+            recipient_user_id=r.recipient_user_id,
+            display_name=r.display_name,
+            created_at=r.created_at.isoformat() if r.created_at else None,
+        )
+        for r in rows
+    ]
+
+
 # --- Holder-scoped (RLS) ------------------------------------------------
 @app.get("/holder/{recipient_user_id}/certificates", response_model=list[CertificateSummary])
 def holder_list(recipient_user_id: str, db: Session = Depends(get_db),
@@ -234,17 +345,21 @@ class WebAuthnLoginIn(BaseModel):
 
 
 @app.post("/holder/webauthn/register/options")
-def holder_register_options(body: dict):
-    # Public-ish: recipient requests a challenge to create their passkey.
-    # (PoC: no auth wall; production ties this to the holder's Supabase session.)
-    return registration_options(body["recipient_user_id"], body.get("recipient_name", body["recipient_user_id"]))
+def holder_register_options(body: dict, user: SupabaseUser = Depends(get_holder_identity)):
+    # Identity MUST come from the verified Supabase session, never the body.
+    recipient_user_id = user.recipient_user_id
+    if not recipient_user_id:
+        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
+    return registration_options(recipient_user_id, user.email or recipient_user_id)
 
 
 @app.post("/holder/webauthn/register")
 def holder_register(body: WebAuthnRegisterIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
     # When Supabase Auth is enabled, the recipient identity MUST come from the
     # verified JWT, not the request body (prevents impersonation).
-    recipient_user_id = user.recipient_user_id or body.recipient_user_id
+    recipient_user_id = user.recipient_user_id
+    if not recipient_user_id:
+        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
     try:
         return register_credential(db, recipient_user_id, body.credential)
     except ValueError as e:
@@ -253,16 +368,18 @@ def holder_register(body: WebAuthnRegisterIn, user: SupabaseUser = Depends(get_h
 
 @app.post("/holder/webauthn/login/options")
 def holder_login_options(body: dict, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
-    # Identity from verified JWT when auth is enabled; body value only in PoC.
-    recipient_user_id = user.recipient_user_id or body.get("recipient_user_id")
+    # Identity from verified JWT (never the body).
+    recipient_user_id = user.recipient_user_id
     if not recipient_user_id:
-        raise HTTPException(status_code=400, detail="recipient_user_id required")
+        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
     return authentication_options(recipient_user_id, db)
 
 
 @app.post("/holder/webauthn/login/verify")
 def holder_login_verify(body: WebAuthnLoginIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
-    recipient_user_id = user.recipient_user_id or body.recipient_user_id
+    recipient_user_id = user.recipient_user_id
+    if not recipient_user_id:
+        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
     try:
         return verify_holder(db, recipient_user_id, body.certificate_id, body.credential)
     except ValueError as e:

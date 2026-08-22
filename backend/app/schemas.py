@@ -40,6 +40,21 @@ class IssueRequest(BaseModel):
     admin_actor: str = "admin"
 
 
+class InternsIn(BaseModel):
+    """Admin creates an intern account (email + name). Backend generates the
+    password and links a Supabase auth user + Oxiverse profile (usr_… id)."""
+
+    email: str
+    name: str
+
+
+class InternSummary(BaseModel):
+    email: str
+    recipient_user_id: str
+    display_name: str
+    created_at: Optional[str] = None
+
+
 class RevokeRequest(BaseModel):
     reason: str = ""
     actor: str = "admin"
