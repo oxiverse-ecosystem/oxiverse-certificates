@@ -19,9 +19,11 @@ import {
   qrUrl,
   holderLoginOptions,
   holderLoginVerify,
+  authMe,
   type VerificationResult,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth-context";
 
 type State =
   | { kind: "loading" }
@@ -184,23 +186,35 @@ function HolderModal({
   certificateId: string;
   onClose: () => void;
 }) {
+  const { enabled } = useAuth();
   const [uid, setUid] = useState("");
   const [status, setStatus] = useState<"idle" | "working" | "verified" | "error">("idle");
   const [msg, setMsg] = useState("");
   const [verifiedAt, setVerifiedAt] = useState("");
 
+  // Resolve the logged-in holder identity from the session (never typed by hand).
+  useEffect(() => {
+    if (!enabled) return;
+    authMe()
+      .then((me) => {
+        if (me.recipient_user_id) setUid(me.recipient_user_id);
+        else setMsg("Sign in with your Oxiverse intern account to verify.");
+      })
+      .catch(() => setMsg("Sign in with your Oxiverse intern account to verify."));
+  }, [enabled]);
+
   async function run() {
-    if (!uid.trim()) {
+    if (!uid) {
       setStatus("error");
-      setMsg("Enter your recipient ID (usr_…)");
+      setMsg("Sign in with your Oxiverse intern account first.");
       return;
     }
     setStatus("working");
     setMsg("Awaiting your passkey…");
     try {
-      const options = await holderLoginOptions(uid.trim());
+      const options = await holderLoginOptions(uid);
       const credential = await startAuthentication({ optionsJSON: options } as any);
-      const result = await holderLoginVerify(uid.trim(), certificateId, credential);
+      const result = await holderLoginVerify(uid, certificateId, credential);
       if (result.holder_verified) {
         setStatus("verified");
         setVerifiedAt(result.verified_at);
@@ -228,18 +242,17 @@ function HolderModal({
         <p className="text-sm text-slate-500 mb-3">
           Prove control of this credential with your passkey. Separate from certificate authenticity.
         </p>
-        <input
-          value={uid}
-          onChange={(e) => setUid(e.target.value)}
-          placeholder="usr_7H2K9Q"
-          className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm outline-none focus:border-sky-500"
-        />
+        {!uid && (
+          <div className="mb-3 rounded-md bg-amber-50 border border-amber-200 p-3 text-sm text-amber-700">
+            {msg || "Sign in with your Oxiverse intern account to continue."}
+          </div>
+        )}
         <div className="mt-3 flex items-center justify-between">
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" size="sm" disabled={status === "working"} onClick={run}>
-            {status === "working" ? "Verifying…" : "Verify"}
+          <Button variant="primary" size="sm" disabled={status === "working" || !uid} onClick={run}>
+            {status === "working" ? "Verifying…" : "Verify with Passkey"}
           </Button>
         </div>
         {status === "verified" && (
@@ -247,7 +260,7 @@ function HolderModal({
             ✓ HOLDER VERIFIED — {verifiedAt ? new Date(verifiedAt).toLocaleString() : ""}
           </div>
         )}
-        {status === "error" && (
+        {status === "error" && uid && (
           <div className="mt-3 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-700">
             {msg}
           </div>

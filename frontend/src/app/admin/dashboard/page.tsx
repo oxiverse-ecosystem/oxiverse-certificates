@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { format } from "date-fns";
 import {
   Plus,
   Search,
@@ -13,9 +14,15 @@ import {
   ShieldCheck,
   FileJson,
   FileImage,
+  Calendar as CalendarIcon,
+  UserPlus,
+  KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   adminLogout,
   listCertificates,
@@ -24,7 +31,10 @@ import {
   suspendCertificate,
   restoreCertificate,
   downloadBlob,
+  createIntern,
+  listInterns,
   type CertificateSummary,
+  type InternSummary,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
@@ -35,6 +45,7 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [showIssue, setShowIssue] = useState(false);
+  const [showInterns, setShowInterns] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -116,10 +127,22 @@ export default function AdminDashboard() {
               Issue, revoke, suspend, and manage verifiable credentials.
             </p>
           </div>
-          <Button variant="primary" onClick={() => setShowIssue((s) => !s)}>
-            <Plus className="h-4 w-4" /> Issue Certificate
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setShowInterns((s) => !s)}>
+              <UserPlus className="h-4 w-4" /> Interns
+            </Button>
+            <Button variant="primary" onClick={() => setShowIssue((s) => !s)}>
+              <Plus className="h-4 w-4" /> Issue Certificate
+            </Button>
+          </div>
         </div>
+
+        {showInterns && (
+          <InternsSection
+            onClose={() => setShowInterns(false)}
+            onError={(m) => alert(m)}
+          />
+        )}
 
         {showIssue && (
           <IssueForm
@@ -232,38 +255,197 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-function IssueForm({
-  onDone,
-  onError,
+// --- Intern management ----------------------------------------------------
+function InternsSection({ onClose, onError }: { onClose: () => void; onError: (m: string) => void }) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [interns, setInterns] = useState<InternSummary[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  async function refresh() {
+    try {
+      setInterns(await listInterns());
+    } catch (e: any) {
+      onError("Failed to load interns: " + (e?.message || e));
+    }
+  }
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function create() {
+    if (!email || !name) {
+      onError("Email and name are required.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await createIntern(email, name);
+      setBanner(`Intern created.\nID: ${res.recipient_user_id}\nEmail: ${res.email}\nPassword (share out-of-band, shown once):\n${res.password}`);
+      setEmail("");
+      setName("");
+      await refresh();
+    } catch (e: any) {
+      onError("Create intern failed: " + (e?.message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <div className="flex items-center justify-between">
+          <CardTitle>Intern accounts</CardTitle>
+          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid grid-cols-2 gap-4">
+          <label className="text-sm text-slate-600">
+            Intern Email
+            <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="intern@oxiverse.com" />
+          </label>
+          <label className="text-sm text-slate-600">
+            Intern Name
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Rahul Kumar" />
+          </label>
+        </div>
+        <div className="flex justify-end">
+          <Button variant="primary" disabled={busy} onClick={create}>
+            <UserPlus className="h-4 w-4" /> {busy ? "Creating…" : "Create Intern"}
+          </Button>
+        </div>
+        {banner && (
+          <div className="rounded-md bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-800 whitespace-pre-wrap">
+            {banner}
+            <div className="mt-2">
+              <Button variant="outline" size="sm" onClick={() => setBanner(null)}>Dismiss</Button>
+            </div>
+          </div>
+        )}
+        <div className="rounded-md border border-slate-200 overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-100 text-left text-slate-500">
+                <th className="p-3 font-medium">Name</th>
+                <th className="p-3 font-medium">Recipient ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {interns.length === 0 && (
+                <tr>
+                  <td colSpan={2} className="p-4 text-center text-slate-400">No interns yet.</td>
+                </tr>
+              )}
+              {interns.map((i) => (
+                <tr key={i.recipient_user_id} className="border-b border-slate-50">
+                  <td className="p-3">{i.display_name}</td>
+                  <td className="p-3 font-mono text-xs">{i.recipient_user_id}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// --- Date picker field ----------------------------------------------------
+function DateField({
+  label,
+  value,
+  onChange,
+  error,
 }: {
-  onDone: () => void;
-  onError: (m: string) => void;
+  label: string;
+  value: Date | undefined;
+  onChange: (d: Date | undefined) => void;
+  error?: string;
 }) {
+  return (
+    <label className="text-sm text-slate-600">
+      {label}
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={`mt-1 flex w-full items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-left text-sm outline-none focus:border-sky-500 ${value ? "text-slate-900" : "text-slate-400"}`}
+          >
+            <CalendarIcon className="h-4 w-4 text-slate-400" />
+            {value ? format(value, "dd MMM yyyy") : "Pick a date"}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar mode="single" selected={value} onSelect={onChange} initialFocus />
+        </PopoverContent>
+      </Popover>
+      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+    </label>
+  );
+}
+
+function toIso(d: Date | undefined): string | undefined {
+  if (!d) return undefined;
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+// --- Issue certificate form (with calendar) ------------------------------
+function IssueForm({ onDone, onError }: { onDone: () => void; onError: (m: string) => void }) {
   const [form, setForm] = useState({
     recipient_id: "",
     recipient_name: "",
     certificate_type: "participation",
     title: "",
     description: "",
-    date_of_joining: "",
-    date_of_ending: "",
+    date_of_joining: undefined as Date | undefined,
+    date_of_ending: undefined as Date | undefined,
     duration: "",
     mission_given: "",
     key_contributions: "",
     program: "",
+    valid_from: undefined as Date | undefined,
+    expires_at: undefined as Date | undefined,
   });
+  const [interns, setInterns] = useState<InternSummary[]>([]);
   const [busy, setBusy] = useState(false);
+  const [dateError, setDateError] = useState("");
+
+  useEffect(() => {
+    listInterns().then(setInterns).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function selectIntern(uid: string) {
+    const it = interns.find((i) => i.recipient_user_id === uid);
+    if (it) setForm((f) => ({ ...f, recipient_id: it.recipient_user_id, recipient_name: it.display_name }));
+  }
 
   async function submit() {
+    setDateError("");
     if (!form.recipient_id || !form.recipient_name || !form.title) {
       onError("Recipient ID, name, and achievement title are required.");
+      return;
+    }
+    // Validation: expires_at must be after valid_from.
+    if (form.valid_from && form.expires_at && form.expires_at <= form.valid_from) {
+      setDateError("Expires must be after Valid From.");
+      onError("Expires must be after Valid From.");
+      return;
+    }
+    if (form.date_of_joining && form.date_of_ending && form.date_of_ending < form.date_of_joining) {
+      setDateError("Internship end must be on/after start.");
+      onError("Internship end must be on/after start.");
       return;
     }
     setBusy(true);
     try {
       const internshipFields = {
-        date_of_joining: form.date_of_joining,
-        date_of_ending: form.date_of_ending,
+        date_of_joining: form.date_of_joining ? format(form.date_of_joining, "yyyy-MM-dd") : "",
+        date_of_ending: form.date_of_ending ? format(form.date_of_ending, "yyyy-MM-dd") : "",
         duration: form.duration,
         mission_given: form.mission_given,
         key_contributions: form.key_contributions,
@@ -274,12 +456,10 @@ function IssueForm({
         recipient_id: form.recipient_id,
         recipient_name: form.recipient_name,
         certificate_type: form.certificate_type,
-        achievement: {
-          type: "Achievement",
-          title: form.title,
-          description: form.description,
-        },
+        achievement: { type: "Achievement", title: form.title, description: form.description },
         ...(hasInternship ? { internship: internshipFields } : {}),
+        ...(form.valid_from ? { valid_from: toIso(form.valid_from) } : {}),
+        ...(form.expires_at ? { expires_at: toIso(form.expires_at) } : {}),
       });
       onDone();
     } catch (e: any) {
@@ -297,6 +477,21 @@ function IssueForm({
         <CardTitle>Issue a new certificate</CardTitle>
       </CardHeader>
       <CardContent className="grid grid-cols-2 gap-4">
+        <label className="text-sm text-slate-600 col-span-2">
+          Recipient (select an intern or type a usr_… id)
+          <select
+            className={field}
+            value={form.recipient_id}
+            onChange={(e) => selectIntern(e.target.value)}
+          >
+            <option value="">— select intern —</option>
+            {interns.map((i) => (
+              <option key={i.recipient_user_id} value={i.recipient_user_id}>
+                {i.display_name} ({i.recipient_user_id})
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="text-sm text-slate-600">
           Recipient ID (usr_…)
           <input className={field} value={form.recipient_id} onChange={(e) => setForm({ ...form, recipient_id: e.target.value })} placeholder="usr_7H2K9Q" />
@@ -317,14 +512,12 @@ function IssueForm({
           Description
           <textarea className={field} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </label>
-        <label className="text-sm text-slate-600">
-          Date of Joining
-          <input className={field} value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} placeholder="2026-01-05" />
-        </label>
-        <label className="text-sm text-slate-600">
-          Date of Ending
-          <input className={field} value={form.date_of_ending} onChange={(e) => setForm({ ...form, date_of_ending: e.target.value })} placeholder="2026-07-05" />
-        </label>
+
+        <DateField label="Valid From" value={form.valid_from} onChange={(d) => setForm({ ...form, valid_from: d })} />
+        <DateField label="Expires At" value={form.expires_at} onChange={(d) => setForm({ ...form, expires_at: d })} error={dateError} />
+        <DateField label="Internship Start" value={form.date_of_joining} onChange={(d) => setForm({ ...form, date_of_joining: d })} />
+        <DateField label="Internship End" value={form.date_of_ending} onChange={(d) => setForm({ ...form, date_of_ending: d })} />
+
         <label className="text-sm text-slate-600">
           Duration
           <input className={field} value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="6 months" />
@@ -354,11 +547,7 @@ function IssueForm({
 
 function fmt(iso: string): string {
   try {
-    return new Date(iso).toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
+    return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   } catch {
     return iso;
   }

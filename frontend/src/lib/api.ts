@@ -275,3 +275,65 @@ export async function holderLoginVerify(
   });
   return jsonOrThrow(res);
 }
+
+// --- Intern accounts (admin creates, intern logs in) ---------------------
+export interface InternSummary {
+  email: string;
+  recipient_user_id: string;
+  display_name: string;
+  created_at: string | null;
+}
+
+export async function createIntern(email: string, name: string): Promise<any> {
+  const res = await apiFetch(`${API_BASE}/admin/interns`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: await authHeader(),
+    },
+    body: JSON.stringify({ email, name }),
+  });
+  return jsonOrThrow(res);
+}
+
+export async function listInterns(): Promise<InternSummary[]> {
+  const res = await apiFetch(`${API_BASE}/admin/interns`, {
+    headers: { Authorization: await authHeader() },
+  });
+  return jsonOrThrow(res);
+}
+
+export async function listHolderCertificates(recipientUserId: string): Promise<CertificateSummary[]> {
+  const res = await apiFetch(
+    `${API_BASE}/holder/${encodeURIComponent(recipientUserId)}/certificates`,
+    { headers: { Authorization: await authHeader() } }
+  );
+  return jsonOrThrow(res);
+}
+
+// --- Intern passkey enrollment (uses the logged-in Supabase session) -----
+export async function holderRegisterOptionsSession(): Promise<any> {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/register/options`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  return jsonOrThrow(res);
+}
+
+export async function holderRegisterSession(credential: unknown): Promise<any> {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ credential }),
+  });
+  return jsonOrThrow(res);
+}
+
+export async function authMe(): Promise<{ recipient_user_id: string | null; email: string | null }> {
+  const res = await apiFetch(`${API_BASE}/auth/me`, {
+    headers: { Authorization: await authHeader() },
+  });
+  return jsonOrThrow(res);
+}
+
