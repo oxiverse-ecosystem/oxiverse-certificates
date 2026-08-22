@@ -33,6 +33,12 @@ def _iso_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def _date_today() -> str:
+    """Issue date as a calendar date (YYYY-MM-DD). Certificates do not expire,
+    so we store a clean date rather than a full timestamp."""
+    return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+
 def _pretty_date(iso: str) -> str:
     try:
         dt = datetime.datetime.fromisoformat(iso)
@@ -77,7 +83,7 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
     # profile with the real uuid; this upsert becomes a no-op for existing users.
     _ensure_profile(db, req.recipient_id, req.recipient_name)
 
-    issued_at = req.valid_from or _iso_now()
+    issued_at = req.valid_from or _date_today()
 
     # 1. Build the (unsigned) VC.
     unsigned = build_credential(

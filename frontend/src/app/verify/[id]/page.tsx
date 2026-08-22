@@ -105,6 +105,7 @@ function ResultView({ data }: { data: VerificationResult }) {
       <div className="p-6 space-y-4">
         <Row icon={<User className="h-4 w-4" />} label="Recipient" value={data.recipient_name} />
         <Row icon={<Award className="h-4 w-4" />} label="Certificate" value={data.certificate_id} mono />
+        <Row icon={<BadgeCheck className="h-4 w-4" />} label="Credential ID" value={data.credential_id} mono />
         <Row icon={<Award className="h-4 w-4" />} label="Achievement" value={data.achievement_title} />
         <Row icon={<Calendar className="h-4 w-4" />} label="Issued" value={fmt(data.issued_at)} />
         {data.expires_at && (
