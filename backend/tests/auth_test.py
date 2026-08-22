@@ -32,6 +32,29 @@ init_db()
 
 # Point the auth module at our test secret (bypass .env for the test).
 settings.supabase_jwt_secret = TEST_SECRET
+# Allowlist the test admin email so require_admin accepts its JWT.
+settings.admin_allowlist = ["usr_auth@oxiverse.com"]
+
+
+def make_admin_jwt(email: str = "usr_auth@oxiverse.com") -> str:
+    return jwt.encode(
+        {"sub": "auth-test-uuid", "email": email, "role": "authenticated"},
+        TEST_SECRET,
+        algorithm="HS256",
+    )
+
+
+def test_jwt_admin_access():
+    """require_admin must accept a valid allowlisted Supabase JWT (not just the dev token)."""
+    client = TestClient(app)
+    r = client.get("/admin/certificates", headers={"Authorization": f"Bearer {make_admin_jwt()}"})
+    assert r.status_code in (200, 200), r.status_code
+    r_bad = client.get(
+        "/admin/certificates",
+        headers={"Authorization": f"Bearer {make_admin_jwt('intruder@evil.com')}"},
+    )
+    assert r_bad.status_code in (401, 403), r_bad.status_code
+    return True
 
 passed = failed = 0
 
@@ -106,9 +129,16 @@ r_intruder = client.post(
 check("non-allowlisted signup blocked (403)", r_intruder.status_code == 403, r_intruder.status_code)
 r_allow = client.post(
     "/auth/signup",
-    json={"email": "likhith@oxiverse.com", "password": "xK8m2!vQpL9@zT3w", "recipient_user_id": "usr_x", "display_name": "x"},
+    json={"email": "usr_auth@oxiverse.com", "password": "xK8m2!vQpL9@zT3w", "recipient_user_id": "usr_x", "display_name": "x"},
 )
 check("allowlisted signup NOT blocked by allowlist (not 403)", r_allow.status_code != 403, r_allow.status_code)
+
+print("== JWT admin access (allowlisted Supabase JWT accepted) ==")
+try:
+    test_jwt_admin_access()
+    check("allowlisted Supabase JWT reaches admin endpoint", True)
+except Exception as e:
+    check("allowlisted Supabase JWT reaches admin endpoint", False, str(e))
 
 print(f"\n==== PHASE5 AUTH RESULT: {passed} passed, {failed} failed ====")
 sys.exit(1 if failed else 0)

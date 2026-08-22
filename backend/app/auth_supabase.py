@@ -46,27 +46,72 @@ class SupabaseUser:
 
 
 def _verify_jwt(token: str) -> dict:
-    """Verify a Supabase user JWT and return its claims. Raises on failure."""
-    if not settings.supabase_jwt_secret:
+    """Verify a Supabase user JWT and return its claims. Raises on failure.
+
+    Supabase issues tokens in two modes:
+      - ES256 (default / asymmetric): signed with the project's private key;
+        the public key is published at {supabase_url}/auth/v1/.well-known/jwks.json.
+      - HS256 (shared secret): signed with SUPABASE_JWT_SECRET.
+
+    We detect the alg from the (unverified) header and verify with the matching
+    key. ES256 uses the JWKS public key; HS256 uses the configured secret.
+    """
+    if not settings.supabase_jwt_secret and not settings.supabase_url:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Supabase Auth not configured (set SUPABASE_JWT_SECRET).",
+            detail="Supabase Auth not configured (set SUPABASE_JWT_SECRET or SUPABASE_URL).",
         )
-    # Supabase uses HS256 with the project JWT secret. `aud` is typically
-    # "authenticated" or the project ref; we don't over-constrain the audience
-    # because the signature + expiry are the real controls.
     try:
-        claims = jwt.decode(
-            token,
-            settings.supabase_jwt_secret,
-            algorithms=["HS256"],
-            options={"verify_aud": False},
-        )
+        header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}")
+    alg = header.get("alg")
+    try:
+        if alg == "ES256":
+            jwks_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+            signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
+            claims = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=["ES256"],
+                options={"verify_aud": False},
+            )
+        elif alg == "HS256":
+            if not settings.supabase_jwt_secret:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="HS256 token but SUPABASE_JWT_SECRET not configured.",
+                )
+            claims = jwt.decode(
+                token,
+                settings.supabase_jwt_secret,
+                algorithms=["HS256"],
+                options={"verify_aud": False},
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Unsupported token alg: {alg}",
+            )
     except jwt.PyJWTError as e:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid token: {e}")
     if not claims.get("sub"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token missing subject.")
     return claims
+
+
+_jwks_cache: dict[str, object] = {}
+
+
+def _jwks_client(jwks_url: str):
+    """Lazily build + cache a PyJWKClient for the project's JWKS endpoint."""
+    from jwt.jwks_client import PyJWKClient
+
+    client = _jwks_cache.get(jwks_url)
+    if client is None:
+        client = PyJWKClient(jwks_url)
+        _jwks_cache[jwks_url] = client
+    return client
 
 
 def get_current_user(

@@ -1,10 +1,13 @@
 """Authorization / RLS boundary.
 
-PoC admin auth is a shared bearer token. In production this is replaced by
-Supabase Auth: the admin endpoints require a Supabase JWT with an `admin` role,
-and the FastAPI backend uses the SUPABASE_SERVICE_ROLE_KEY server-side to read
-through RLS with elevated privilege. The anon key is the ONLY Supabase key that
-ever reaches the Next.js frontend.
+Two admin auth paths are accepted (either is sufficient):
+  1. PoC dev token   : settings.admin_api_token (Bearer). Used in local dev /
+     CI when Supabase is not configured.
+  2. Supabase JWT     : a verified Supabase user JWT whose email is in the
+     ADMIN_ALLOWLIST. This is the production path — the frontend logs in via
+     Supabase and sends its access token as Bearer. We verify the signature
+     server-side and require an allowlisted admin email, so only the Oxiverse
+     team can reach admin endpoints.
 
 Holder identity (recipient_user_id) is asserted from the verified Supabase JWT
 (`sub` / app_metadata) — never trusted from the request body.
@@ -13,20 +16,64 @@ from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Header, Query
 
+from app.auth_supabase import _verify_jwt
 from app.config import settings
 
 
-def _check(token: str | None) -> str:
-    if not token or token != settings.admin_api_token:
-        raise HTTPException(status_code=403, detail="Invalid admin credentials")
-    return "admin"
+def _is_allowlisted_admin(email: str | None) -> bool:
+    if not email:
+        return False
+    return email.lower() in {e.lower() for e in settings.admin_allowlist}
+
+
+def _check_dev_token(token: str | None) -> bool:
+    return bool(token) and token == settings.admin_api_token
+
+
+def _resolve_admin(authorization: str | None, token: str | None = None) -> str:
+    """Return 'admin' if authorized, else raise 401/403.
+
+    Authorization precedence:
+      - Dev bearer token (PoC mode)
+      - Supabase JWT with allowlisted admin email (production mode)
+    """
+    # 1) Dev token (header or ?token=)
+    if authorization:
+        scheme, _, tok = authorization.partition(" ")
+        if scheme.lower() == "bearer" and _check_dev_token(tok):
+            return "admin"
+    if token and _check_dev_token(token):
+        return "admin"
+
+    # 2) Supabase JWT (only when configured)
+    if settings.supabase_jwt_secret:
+        raw = None
+        if authorization:
+            scheme, _, tok = authorization.partition(" ")
+            if scheme.lower() == "bearer":
+                raw = tok
+        elif token:
+            raw = token
+        if raw:
+            try:
+                claims = _verify_jwt(raw)
+            except HTTPException:
+                raise HTTPException(
+                    status_code=403, detail="Invalid or expired Supabase session."
+                )
+            email = claims.get("email")
+            if _is_allowlisted_admin(email):
+                return "admin"
+            raise HTTPException(
+                status_code=403,
+                detail="Supabase account is not an allowlisted admin.",
+            )
+
+    raise HTTPException(status_code=401, detail="Missing or invalid admin credentials.")
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> str:
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Missing Authorization header")
-    scheme, _, token = authorization.partition(" ")
-    return _check(token if scheme.lower() == "bearer" else None)
+    return _resolve_admin(authorization)
 
 
 def require_admin_flex(
@@ -37,11 +84,7 @@ def require_admin_flex(
     ?token= query param. Lets <a download> links work without JS blob fetches,
     while header auth remains the primary path (token never in referer for the
     header case)."""
-    if authorization:
-        scheme, _, hdr_tok = authorization.partition(" ")
-        if scheme.lower() == "bearer":
-            return _check(hdr_tok)
-    return _check(token)
+    return _resolve_admin(authorization, token)
 
 
 def require_holder(recipient_user_id: str, authorization: str | None = Header(default=None)) -> str:
