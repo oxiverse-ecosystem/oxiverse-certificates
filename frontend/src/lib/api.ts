@@ -192,9 +192,15 @@ export async function downloadBlob(
   certificateId: string,
   ext: "pdf" | "svg" | "json"
 ): Promise<string> {
-  // Cache-bust so Firefox never replays a cached 404 for this endpoint.
-  const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}?cb=${Date.now()}`;
-  const res = await apiFetch(url, { headers: { Authorization: await authHeader() } });
+  // Send the admin token as ?token= (not the Authorization header). This makes
+  // it a simple CORS GET with no preflight, which avoids the header/cors
+  // quirks some browsers hit on the Authorization header path.
+  // require_admin_flex accepts both Authorization header and ?token=.
+  const jwt = await currentAccessToken();
+  const dev = devToken();
+  const token = jwt || dev;
+  const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}?cb=${Date.now()}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+  const res = await apiFetch(url, { headers: { Origin: window.location.origin } });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`${res.status} ${url} :: ${body}`);
