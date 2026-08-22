@@ -407,12 +407,9 @@ function IssueForm({ onDone, onError }: { onDone: () => void; onError: (m: strin
     mission_given: "",
     key_contributions: "",
     program: "",
-    valid_from: undefined as Date | undefined,
-    expires_at: undefined as Date | undefined,
   });
   const [interns, setInterns] = useState<InternSummary[]>([]);
   const [busy, setBusy] = useState(false);
-  const [dateError, setDateError] = useState("");
 
   useEffect(() => {
     listInterns().then(setInterns).catch(() => {});
@@ -425,19 +422,13 @@ function IssueForm({ onDone, onError }: { onDone: () => void; onError: (m: strin
   }
 
   async function submit() {
-    setDateError("");
     if (!form.recipient_id || !form.recipient_name || !form.title) {
       onError("Recipient ID, name, and achievement title are required.");
       return;
     }
-    // Validation: expires_at must be after valid_from.
-    if (form.valid_from && form.expires_at && form.expires_at <= form.valid_from) {
-      setDateError("Expires must be after Valid From.");
-      onError("Expires must be after Valid From.");
-      return;
-    }
+    // Certificates do not expire — only revoke/suspend. Internship dates are
+    // the only date range that must be internally consistent.
     if (form.date_of_joining && form.date_of_ending && form.date_of_ending < form.date_of_joining) {
-      setDateError("Internship end must be on/after start.");
       onError("Internship end must be on/after start.");
       return;
     }
@@ -458,8 +449,6 @@ function IssueForm({ onDone, onError }: { onDone: () => void; onError: (m: strin
         certificate_type: form.certificate_type,
         achievement: { type: "Achievement", title: form.title, description: form.description },
         ...(hasInternship ? { internship: internshipFields } : {}),
-        ...(form.valid_from ? { valid_from: toIso(form.valid_from) } : {}),
-        ...(form.expires_at ? { expires_at: toIso(form.expires_at) } : {}),
       });
       onDone();
     } catch (e: any) {
@@ -513,8 +502,6 @@ function IssueForm({ onDone, onError }: { onDone: () => void; onError: (m: strin
           <textarea className={field} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </label>
 
-        <DateField label="Valid From" value={form.valid_from} onChange={(d) => setForm({ ...form, valid_from: d })} />
-        <DateField label="Expires At" value={form.expires_at} onChange={(d) => setForm({ ...form, expires_at: d })} error={dateError} />
         <DateField label="Internship Start" value={form.date_of_joining} onChange={(d) => setForm({ ...form, date_of_joining: d })} />
         <DateField label="Internship End" value={form.date_of_ending} onChange={(d) => setForm({ ...form, date_of_ending: d })} />
 

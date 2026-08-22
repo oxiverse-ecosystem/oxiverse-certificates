@@ -166,8 +166,6 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
         "mission_given": internship.get("mission_given", ""),
         "key_contributions": internship.get("key_contributions", ""),
         "program": internship.get("program", ""),
-        "valid_from": _pretty_date(issued_at),
-        "expires_at": _pretty_date(req.expires_at) if req.expires_at else "",
     }
     try:
         from app.rendering.pdf import svg_to_pdf
