@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import os
 
 from sqlalchemy.orm import Session
 
@@ -172,6 +173,13 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
 
         svg = render_svg(svg_data)
         pdf = svg_to_pdf(svg)
+        # Persist render artifacts so admin download endpoints can serve them.
+        os.makedirs(settings.output_dir, exist_ok=True)
+        with open(os.path.join(settings.output_dir, f"{certificate_id}.svg"), "w", encoding="utf-8") as fh:
+            fh.write(svg)
+        if pdf:
+            with open(os.path.join(settings.output_dir, f"{certificate_id}.pdf"), "wb") as fh:
+                fh.write(pdf)
     except Exception as e:  # rendering must never break issuance
         svg, pdf = "", b""
         _audit(db, "certificate.render_failed", certificate_id, "system", {"error": str(e)})
