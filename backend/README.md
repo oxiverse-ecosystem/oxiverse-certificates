@@ -63,6 +63,24 @@ python tests/audit_test.py     #  7 checks: audit logging + revocation history
 | GET  | `/admin/certificates/{id}/credential.json` | admin | Signed VC |
 | GET  | `/admin/audit` | admin | Audit event log |
 
+## Certificate rendering (visual layer)
+
+The visual template (`app/templates/static/certificate.svg`, authored in
+Inkscape) is **separate** from the signed credential data. On issuance:
+1. Placeholders (`{{recipient_name}}`, `{{CREDENTIAL_ID}}`, `{{ISSUED_DATE}}`, …)
+   are substituted with the credential data.
+2. A **true black & white** QR (pure `#000000` on `#FFFFFF`) encoding the tiny
+   verify URL is generated with `segno` and the Oxiverse logo is stamped in the
+   centre on a clean white chip; it is embedded into the template's `rect49` QR
+   box.
+3. The composed SVG is rendered to PDF via **Inkscape** (preferred, installed on
+   the build machine) with **resvg-py** / **svglib+reportlab** as fallbacks.
+
+This is the Oxiverse "custom" certificate design adopted from the original
+standalone generator; the VC engine above is the trust layer. Keeping the
+template apart means a redesign (template_version 2.0) never touches the signed
+record.
+
 ## Cryptography (root of trust)
 - **Ed25519 / EdDSA (RFC 8037)** over **RFC 8785 JCS** — NOT homegrown.
 - Issuer identity = **`did:key`** derived from the public key.

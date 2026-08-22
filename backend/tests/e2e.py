@@ -13,9 +13,17 @@ import sys
 # at the production Supabase instance). Set before importing the app.
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_oxiverse.db")
 
-# Ensure backend package importable
+# Neutralize Supabase Auth for the PoC-mode test paths so holder endpoints don't
+# require a real JWT (auth_enabled() == False). auth_test.py sets the secret
+# deliberately to exercise the JWT path instead.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.config import settings as _settings
+
+_settings.supabase_url = ""
+_settings.supabase_jwt_secret = ""
+
+# Ensure backend package importable
 from fastapi.testclient import TestClient
 
 from app.main import app

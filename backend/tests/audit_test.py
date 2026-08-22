@@ -11,7 +11,13 @@ import sys
 # at the production Supabase instance). Set before importing the app.
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_oxiverse.db")
 
+# Neutralize Supabase Auth for the PoC-mode test paths (auth_enabled() == False).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.config import settings as _settings
+
+_settings.supabase_url = ""
+_settings.supabase_jwt_secret = ""
 
 from fastapi.testclient import TestClient
 

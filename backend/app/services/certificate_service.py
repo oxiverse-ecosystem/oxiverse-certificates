@@ -139,9 +139,12 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
 
     db.commit()
 
-    # 5. Render visual artifacts (SVG canonical + PDF distribution).
+    # 5. Render visual artifacts (SVG canonical + PDF distribution) using the
+    #    Oxiverse Inkscape template with a true-B&W logo QR stamped at rect49.
     verify_url = f"{settings.verify_base_url}/c/{certificate_id}"
-    qr = qr_png_data_uri(verify_url)
+    from app.rendering.qr import qr_png_bytes
+
+    qr = qr_png_bytes(verify_url, logo_variant="bw", chip_bg="white")
     svg_data = {
         "recipient_name": req.recipient_name,
         "achievement_title": req.achievement.title,
@@ -151,15 +154,16 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
         "issuer_name": settings.issuer_name,
         "issuer_legal_name": settings.issuer_legal_name,
         "verify_url": verify_url,
-        "qr_data_uri": qr,
         "status_label": "VALID",
+        "qr_png": qr,
         "credential_id": credential_id,
     }
     try:
         from app.rendering.pdf import svg_to_pdf
+        from app.rendering.svg import render_svg
 
-        svg = render_svg("certificate_v1.svg", svg_data)
-        pdf = svg_to_pdf(svg, qr_png_bytes(verify_url))
+        svg = render_svg(svg_data)
+        pdf = svg_to_pdf(svg)
     except Exception as e:  # rendering must never break issuance
         svg, pdf = "", b""
         _audit(db, "certificate.render_failed", certificate_id, "system", {"error": str(e)})
