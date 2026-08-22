@@ -111,6 +111,15 @@ export default function InternDashboard() {
         </div>
       </header>
 
+      {uid && (
+        <div className="bg-slate-100 border-b border-slate-200">
+          <div className="max-w-5xl mx-auto px-6 py-2 flex items-center gap-2 text-xs text-slate-500">
+            <span className="font-medium text-slate-600">Your recipient ID:</span>
+            <code className="font-mono text-slate-700">{uid}</code>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-5xl mx-auto px-6 py-8">
         <div className="flex items-center justify-between mb-6">
           <div>
