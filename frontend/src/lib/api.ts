@@ -196,10 +196,13 @@ export async function downloadBlob(
   // it a simple CORS GET with no preflight, which avoids the header/cors
   // quirks some browsers hit on the Authorization header path.
   // require_admin_flex accepts both Authorization header and ?token=.
+  // NOTE: the JSON route is /credential (no ".json" in the path) — some native
+  // HTTP clients mangle a dotted path segment, so we avoid dots in the route.
+  const seg = ext === "json" ? "credential" : `download.${ext}`;
   const jwt = await currentAccessToken();
   const dev = devToken();
   const token = jwt || dev;
-  const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}?cb=${Date.now()}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+  const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/${seg}?cb=${Date.now()}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
   const res = await apiFetch(url, { headers: { Origin: window.location.origin } });
   if (!res.ok) {
     const body = await res.text().catch(() => "");

@@ -298,7 +298,7 @@ def download_svg(certificate_id: str, db: Session = Depends(get_db),
                     headers={"Cache-Control": "no-store"})
 
 
-@app.get("/admin/certificates/{certificate_id}/credential.json")
+@app.get("/admin/certificates/{certificate_id}/credential")
 def download_credential(certificate_id: str, request: Request, db: Session = Depends(get_db),
                         _admin: str = Depends(require_admin_flex)):
     logger.info("[DL-CRED] cert_id=%r admin=%r origin=%r auth_prefix=%r",
