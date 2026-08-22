@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import os
+from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -333,13 +334,15 @@ def auth_me(user: SupabaseUser = Depends(get_current_user)):
 
 
 class WebAuthnRegisterIn(BaseModel):
-    recipient_user_id: str
-    recipient_name: str
+    # In auth-enabled mode the server derives identity from the verified JWT
+    # (get_holder_identity) and ignores these; they are optional for PoC/legacy.
+    recipient_user_id: Optional[str] = None
+    recipient_name: Optional[str] = None
     credential: dict  # attestation from @simplewebauthn/browser startRegistration
 
 
 class WebAuthnLoginIn(BaseModel):
-    recipient_user_id: str
+    recipient_user_id: Optional[str] = None
     certificate_id: str
     credential: dict  # assertion from @simplewebauthn/browser startAuthentication
 
