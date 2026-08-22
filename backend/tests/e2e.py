@@ -1,0 +1,149 @@
+"""End-to-end verification of the Oxiverse Certificates engine.
+
+Run:  python tests/e2e.py
+This exercises: issuance, cryptographic signing, public verification,
+tamper detection, revocation, RLS holder scoping, and artifact generation.
+"""
+import io
+import json
+import os
+import sys
+
+# Tests run on an isolated SQLite DB regardless of backend/.env (which may point
+# at the production Supabase instance). Set before importing the app.
+os.environ.setdefault("DATABASE_URL", "sqlite:///./test_oxiverse.db")
+
+# Ensure backend package importable
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.db import init_db, SessionLocal
+from app import models
+
+ADMIN = {"Authorization": "Bearer dev-admin-token-change-me"}
+
+# Fresh DB each run
+DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "oxiverse_certs.db")
+if os.path.exists(DB_PATH):
+    os.remove(DB_PATH)
+for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")) if os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")) else []:
+    if f.endswith(".svg") or f.endswith(".pdf"):
+        os.remove(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output", f))
+
+init_db()
+client = TestClient(app)
+
+passed = 0
+failed = 0
+
+
+def check(name, cond, extra=""):
+    global passed, failed
+    if cond:
+        passed += 1
+        print(f"  [PASS] {name}")
+    else:
+        failed += 1
+        print(f"  [FAIL] {name}  {extra}")
+
+
+print("== 1. Issue a certificate (admin) ==")
+resp = client.post(
+    "/admin/certificates",
+    headers=ADMIN,
+    json={
+        "recipient_id": "usr_7H2K9Q",
+        "recipient_name": "Rahul Kumar",
+        "certificate_type": "intern-participation",
+        "achievement": {
+            "type": "Training",
+            "title": "Pre-Operator Training & Validation",
+            "description": "Completed Oxiverse pre-operator training and validation.",
+        },
+    },
+)
+check("issue returns 200", resp.status_code == 200, resp.text)
+cid = resp.json().get("certificate_id")
+cred_id = resp.json().get("credential_id")
+print(f"     certificate_id={cid}  credential_id={cred_id}")
+check("certificate_id matches OXI-INT-2026-XXXXXX", bool(cid) and cid.startswith("OXI-INT-2026-"))
+check("credential_id is urn:uuid", cred_id.startswith("urn:uuid:"))
+
+print("== 2. Issue without admin token is rejected (RLS/auth boundary) ==")
+resp2 = client.post("/admin/certificates", json={"recipient_id": "usr_x", "recipient_name": "X", "certificate_type": "participation", "achievement": {"title": "t"}})
+check("no token => 401/403", resp2.status_code in (401, 403), resp2.status_code)
+
+print("== 3. Public verification (scanner path) ==")
+v = client.get(f"/c/{cid}")
+check("verify returns 200", v.status_code == 200, v.text)
+vj = v.json()
+check("verification reports ACTIVE", vj["status"] == "ACTIVE", vj)
+check("verification reports signature_valid=true", vj["signature_valid"] is True, vj)
+check("verification shows recipient name", vj["recipient_name"] == "Rahul Kumar", vj)
+check("verification shows achievement title", vj["achievement_title"] == "Pre-Operator Training & Validation", vj)
+
+print("== 4. Signature is real (independent recompute) ==")
+db = SessionLocal()
+cred_row = db.query(models.Credential).filter_by(certificate_id=cid).first()
+vc = json.loads(cred_row.credential_json)
+from app.crypto.signer import get_signer, jcs_canonicalize
+import base64
+signer = get_signer()
+claim_set = {k: val for k, val in vc.items() if k != "proof"}
+canonical = jcs_canonicalize(claim_set).encode("utf-8")
+sig = base64.urlsafe_b64decode(vc["proof"]["proofValue"] + "=" * (-len(vc["proof"]["proofValue"]) % 4))
+check("recomputed signature verifies", signer.verify(canonical, sig) is True)
+check("proof type is DataIntegrityProof", vc["proof"]["type"] == "DataIntegrityProof", vc["proof"])
+check("proof cryptosuite is eddsa-jcs-2022", vc["proof"].get("cryptosuite") == "eddsa-jcs-2022", vc["proof"])
+check("issuer is did:key", vc["issuer"]["id"].startswith("did:key:z"), vc["issuer"])
+check("recipient id carried (not email)", "usr_7H2K9Q" in vc["credentialSubject"]["id"], vc["credentialSubject"])
+db.close()
+
+print("== 5. Tamper detection (edit PDF -> verify server reports mismatch) ==")
+# Tamper the stored credential JSON in-memory and re-verify the canonical path.
+tampered = json.loads(cred_row.credential_json)
+tampered["credentialSubject"]["name"] = "Attacker Name"
+from app.services import certificate_service as svc
+ok, reason = svc.verify_signature(json.dumps(tampered))
+check("tampered credential fails verification", ok is False and reason == "signature mismatch", (ok, reason))
+
+print("== 6. Revocation (certificate kept, status -> REVOKED) ==")
+r = client.post(f"/admin/certificates/{cid}/revoke", headers=ADMIN, json={"reason": "policy violation", "actor": "admin"})
+check("revoke returns 200", r.status_code == 200, r.text)
+v2 = client.get(f"/c/{cid}").json()
+check("post-revoke status REVOKED", v2["status"] == "REVOKED", v2)
+check("post-revoke shows revoked_at + reason", v2["revoked_at"] is not None and v2["revocation_reason"] == "policy violation", v2)
+check("signature still valid after revoke (tamper-evident preserved)", v2["signature_valid"] is True, v2)
+
+print("== 7. RLS: holder sees only their own certs ==")
+# Issue a second cert for a DIFFERENT holder.
+client.post("/admin/certificates", headers=ADMIN, json={
+    "recipient_id": "usr_OTHER1", "recipient_name": "Someone Else",
+    "certificate_type": "participation",
+    "achievement": {"title": "Other thing"}})
+h = client.get("/holder/usr_7H2K9Q/certificates")
+check("holder list returns only own cert", h.status_code == 200 and len(h.json()) == 1, h.json())
+check("holder list cert id matches", h.json()[0]["certificate_id"] == cid, h.json())
+
+print("== 8. Artifacts: SVG + PDF generated ==")
+svg_resp = client.get(f"/admin/certificates/{cid}/download.svg", headers=ADMIN)
+pdf_resp = client.get(f"/admin/certificates/{cid}/download.pdf", headers=ADMIN)
+cred_resp = client.get(f"/admin/certificates/{cid}/credential.json", headers=ADMIN)
+check("SVG download 200 + xml", svg_resp.status_code == 200 and svg_resp.text.startswith("<?xml"), svg_resp.status_code)
+check("PDF download 200 + header", pdf_resp.status_code == 200 and pdf_resp.content[:4] == b"%PDF", (pdf_resp.status_code, pdf_resp.content[:4]))
+check("Credential JSON download 200", cred_resp.status_code == 200, cred_resp.status_code)
+# Confirm SVG contains the real (substituted) recipient, not a placeholder.
+check("SVG has recipient name substituted", "Rahul Kumar" in svg_resp.text and "{{recipient_name}}" not in svg_resp.text, "placeholder leaked")
+
+print("== 9. QR endpoint ==")
+qr = client.get(f"/c/{cid}/qr.png")
+check("QR png 200 + PNG magic", qr.status_code == 200 and qr.content[:4] == b"\x89PNG", (qr.status_code, qr.content[:4]))
+
+print("== 10. Unknown certificate -> 404 ==")
+unk = client.get("/c/OXI-INT-2026-ZZZZZZ")
+check("unknown cert 404", unk.status_code == 404, unk.status_code)
+
+print(f"\n==== RESULT: {passed} passed, {failed} failed ====")
+sys.exit(1 if failed else 0)

@@ -1,0 +1,17 @@
+# Secrets / keys
+issuer_key.pem
+*.pem
+.env
+
+# Local database
+*.db
+*.sqlite
+
+# Generated certificate artifacts
+output/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

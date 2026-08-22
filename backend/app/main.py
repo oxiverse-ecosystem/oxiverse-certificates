@@ -1,0 +1,288 @@
+"""Oxiverse Certificates API.
+
+FastAPI = the trust / business-logic layer (the "brain"). Supabase later becomes
+infrastructure (Postgres + Auth + Storage); Next.js becomes the "face".
+
+Phases covered by this implementation:
+  Phase 1  Certificate engine (DB, ID, SVG, QR, PDF)
+  Phase 2  Public verification (QR -> status)
+  Phase 3  VC 2.0 + Ed25519/EdDSA cryptographic signing
+  Phase 4  Credential ownership (recipient scoping / RLS)
+  Phase 8  Admin dashboard primitives (issue / revoke / suspend / restore / list)
+"""
+from __future__ import annotations
+
+import io
+import os
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import SessionLocal, init_db
+from app.rendering.qr import qr_png_bytes
+from app.schemas import (
+    CertificateSummary,
+    IssueRequest,
+    RevokeRequest,
+    SuspendRequest,
+    VerificationResult,
+)
+from app.security.auth import require_admin, require_admin_flex, require_holder
+from app.services import certificate_service as svc
+
+app = FastAPI(title="Oxiverse Certificates API", version="0.1.0")
+
+# Browser (Next.js dev server) -> backend calls. Tighten origin in production.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    init_db()
+
+
+def get_db() -> Session:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# --- Admin: issuance ----------------------------------------------------
+@app.post("/admin/certificates", summary="Issue a certificate (admin only)")
+def admin_issue(req: IssueRequest, db: Session = Depends(get_db),
+                _admin: str = Depends(require_admin)):
+    result = svc.issue_certificate(db, req)
+    # Persist artifacts for download endpoints.
+    os.makedirs(settings.output_dir, exist_ok=True)
+    cid = result["certificate_id"]
+    if result.get("svg"):
+        with open(os.path.join(settings.output_dir, f"{cid}.svg"), "w", encoding="utf-8") as f:
+            f.write(result["svg"])
+    if result.get("pdf_bytes"):
+        with open(os.path.join(settings.output_dir, f"{cid}.pdf"), "wb") as f:
+            f.write(result["pdf_bytes"])
+    return {
+        "certificate_id": result["certificate_id"],
+        "credential_id": result["credential_id"],
+        "status": result["status"],
+        "verify_url": result["verify_url"],
+        "recipient_name": result["recipient_name"],
+    }
+
+
+# --- Public verification (no auth) --------------------------------------
+@app.get("/c/{certificate_id}", summary="Public verification page data")
+def verify(certificate_id: str, db: Session = Depends(get_db)) -> VerificationResult:
+    res = svc.verify_public(db, certificate_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    return res
+
+
+@app.get("/c/{certificate_id}/qr.png", summary="QR PNG for a certificate")
+def qr_png(certificate_id: str, db: Session = Depends(get_db)):
+    cert = db.query(__import__("app.models", fromlist=["Certificate"]).Certificate).filter_by(
+        certificate_id=certificate_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    url = f"{settings.verify_base_url}/c/{certificate_id}"
+    return Response(content=qr_png_bytes(url), media_type="image/png")
+
+
+# --- Admin: lifecycle ---------------------------------------------------
+@app.post("/admin/certificates/{certificate_id}/revoke")
+def admin_revoke(certificate_id: str, req: RevokeRequest,
+                 db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
+    ok = svc.revoke_certificate(db, certificate_id, req.reason, req.actor)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    return {"status": "REVOKED", "certificate_id": certificate_id}
+
+
+@app.post("/admin/certificates/{certificate_id}/suspend")
+def admin_suspend(certificate_id: str, req: SuspendRequest,
+                  db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
+    ok = svc.suspend_certificate(db, certificate_id, req.reason, req.actor)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    return {"status": "SUSPENDED", "certificate_id": certificate_id}
+
+
+@app.post("/admin/certificates/{certificate_id}/restore")
+def admin_restore(certificate_id: str, db: Session = Depends(get_db),
+                  _admin: str = Depends(require_admin)):
+    ok = svc.restore_certificate(db, certificate_id, "admin")
+    if not ok:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    return {"status": "ACTIVE", "certificate_id": certificate_id}
+
+
+# --- Holder-scoped (RLS) ------------------------------------------------
+@app.get("/holder/{recipient_user_id}/certificates", response_model=list[CertificateSummary])
+def holder_list(recipient_user_id: str, db: Session = Depends(get_db),
+                _uid: str = Depends(require_holder)):
+    rows = svc.list_for_holder(db, recipient_user_id)
+    return [
+        CertificateSummary(
+            certificate_id=r.certificate_id,
+            credential_id=r.credential_id,
+            recipient_name=r.recipient_name,
+            certificate_type=r.certificate_type,
+            status=r.status,
+            issued_at=r.issued_at,
+            template_version=r.template_version,
+            credential_version=r.credential_version,
+        )
+        for r in rows
+    ]
+
+
+# --- Holder verification (WebAuthn / passkeys, Phase 6) -------------------
+from app.webauthn_service import (
+    authentication_options,
+    register_credential,
+    registration_options,
+    verify_holder,
+)
+
+
+class WebAuthnRegisterIn(BaseModel):
+    recipient_user_id: str
+    recipient_name: str
+    credential: dict  # attestation from @simplewebauthn/browser startRegistration
+
+
+class WebAuthnLoginIn(BaseModel):
+    recipient_user_id: str
+    certificate_id: str
+    credential: dict  # assertion from @simplewebauthn/browser startAuthentication
+
+
+@app.post("/holder/webauthn/register/options")
+def holder_register_options(body: dict):
+    # Public-ish: recipient requests a challenge to create their passkey.
+    # (PoC: no auth wall; production ties this to the holder's Supabase session.)
+    return registration_options(body["recipient_user_id"], body.get("recipient_name", body["recipient_user_id"]))
+
+
+@app.post("/holder/webauthn/register")
+def holder_register(body: WebAuthnRegisterIn, db: Session = Depends(get_db)):
+    try:
+        return register_credential(db, body.recipient_user_id, body.credential)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/holder/webauthn/login/options")
+def holder_login_options(body: dict, db: Session = Depends(get_db)):
+    return authentication_options(body["recipient_user_id"], db)
+
+
+@app.post("/holder/webauthn/login/verify")
+def holder_login_verify(body: WebAuthnLoginIn, db: Session = Depends(get_db)):
+    try:
+        return verify_holder(db, body.recipient_user_id, body.certificate_id, body.credential)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# --- Downloads ----------------------------------------------------------
+@app.get("/admin/certificates/{certificate_id}/download.pdf")
+def download_pdf(certificate_id: str, db: Session = Depends(get_db),
+                 _admin: str = Depends(require_admin_flex)):
+    path = os.path.join(settings.output_dir, f"{certificate_id}.pdf")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="PDF not generated")
+    svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "pdf"})
+    return Response(content=open(path, "rb").read(), media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename={certificate_id}.pdf"})
+
+
+@app.get("/admin/certificates/{certificate_id}/download.svg")
+def download_svg(certificate_id: str, db: Session = Depends(get_db),
+                 _admin: str = Depends(require_admin_flex)):
+    path = os.path.join(settings.output_dir, f"{certificate_id}.svg")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="SVG not generated")
+    svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "svg"})
+    return Response(content=open(path, "r", encoding="utf-8").read(), media_type="image/svg+xml")
+
+
+@app.get("/admin/certificates/{certificate_id}/credential.json")
+def download_credential(certificate_id: str, db: Session = Depends(get_db),
+                        _admin: str = Depends(require_admin_flex)):
+    row = db.query(__import__("app.models", fromlist=["Credential"]).Credential).filter_by(
+        certificate_id=certificate_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Credential not found")
+    svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "json"})
+    return Response(content=row.credential_json, media_type="application/json")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "issuer": settings.issuer_name}
+
+
+# --- Admin: auth check + list (for dashboard) ---------------------------
+@app.get("/admin/me")
+def admin_me(_admin: str = Depends(require_admin)):
+    return {"authenticated": True, "role": "admin"}
+
+
+@app.get("/admin/certificates", response_model=list[CertificateSummary])
+def admin_list(db: Session = Depends(get_db), _admin: str = Depends(require_admin)):
+    rows = db.query(__import__("app.models", fromlist=["Certificate"]).Certificate).all()
+    return [
+        CertificateSummary(
+            certificate_id=r.certificate_id,
+            credential_id=r.credential_id,
+            recipient_name=r.recipient_name,
+            certificate_type=r.certificate_type,
+            status=r.status,
+            issued_at=r.issued_at,
+            template_version=r.template_version,
+            credential_version=r.credential_version,
+        )
+        for r in rows
+    ]
+
+
+@app.get("/admin/audit")
+def admin_audit(limit: int = 100, db: Session = Depends(get_db),
+                _admin: str = Depends(require_admin)):
+    rows = (
+        db.query(__import__("app.models", fromlist=["AuditEvent"]).AuditEvent)
+        .order_by(__import__("app.models", fromlist=["AuditEvent"]).AuditEvent.id.desc())
+        .limit(min(limit, 500))
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "certificate_id": r.certificate_id,
+            "actor": r.actor,
+            "detail": r.detail,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=8000)

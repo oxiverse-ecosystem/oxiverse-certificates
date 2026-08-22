@@ -1,0 +1,354 @@
+"""Certificate issuance + verification service.
+
+This is the "brain" of the system. All trust decisions live here, including
+Row-Level Security (RLS):
+  - Public verification (anyone)            -> verify_public()
+  - Holder-scoped reads (recipient only)    -> must pass recipient_user_id
+  - Issuer/admin operations (privileged)    -> admin-only endpoints
+
+The signed credential JSON is the SOURCE OF TRUTH. The SVG/PDF are just the
+visual layer derived from it.
+
+Cryptographic root of trust: the issuer private key never leaves the signer.
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+
+from sqlalchemy.orm import Session
+
+from app import models
+from app.config import settings
+from app.crypto.ids import generate_certificate_id, generate_credential_id
+from app.crypto.signer import get_signer, jcs_canonicalize
+from app.credentials.builder import build_credential
+from app.rendering.qr import qr_png_data_uri, qr_png_bytes
+from app.rendering.svg import render_svg
+from app.schemas import IssueRequest, VerificationResult
+
+
+def _iso_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _pretty_date(iso: str) -> str:
+    try:
+        dt = datetime.datetime.fromisoformat(iso)
+    except Exception:
+        return iso
+    return dt.strftime("%d %B %Y")
+
+
+def _ensure_profile(db: Session, recipient_user_id: str, display_name: str) -> None:
+    """Upsert a recipient profile (FK target for certificates + RLS anchor).
+
+    In the PoC admin flow there is no Supabase Auth session, so the profile id is
+    the recipient_user_id string itself (a placeholder for the future auth.users
+    uuid). When Supabase Auth is wired, signup will insert the real uuid and this
+    becomes a no-op for existing recipients.
+    """
+    existing = db.query(models.Profile).filter_by(recipient_user_id=recipient_user_id).first()
+    if existing:
+        if display_name and existing.display_name != display_name:
+            existing.display_name = display_name
+        return
+    db.add(
+        models.Profile(
+            id=recipient_user_id,  # PoC placeholder; replaced by auth.users uuid at signup
+            recipient_user_id=recipient_user_id,
+            display_name=display_name,
+        )
+    )
+    db.flush()
+
+
+def issue_certificate(db: Session, req: IssueRequest) -> dict:
+    """Admin-only. Creates id, credential, signature, SVG, PDF, QR. Returns summary."""
+    signer = get_signer()
+    year = datetime.datetime.now(datetime.timezone.utc).year
+    certificate_id = generate_certificate_id(db, req.certificate_type, year)
+    credential_id = generate_credential_id()
+
+    # Ensure the recipient has a profile row (FK target + RLS anchor).
+    # PoC: profile id = recipient_user_id (placeholder until Supabase Auth mints
+    # the real auth.users uuid at signup). When auth is wired, signup creates the
+    # profile with the real uuid; this upsert becomes a no-op for existing users.
+    _ensure_profile(db, req.recipient_id, req.recipient_name)
+
+    issued_at = req.valid_from or _iso_now()
+
+    # 1. Build the (unsigned) VC.
+    unsigned = build_credential(
+        certificate_id=certificate_id,
+        credential_id=credential_id,
+        recipient_user_id=req.recipient_id,
+        recipient_name=req.recipient_name,
+        certificate_type=req.certificate_type,
+        achievement_type=req.achievement.type,
+        achievement_title=req.achievement.title,
+        achievement_description=req.achievement.description,
+        issued_at=issued_at,
+        expires_at=req.expires_at,
+        template_version=req.template_version,
+        credential_version=req.credential_version,
+    )
+
+    # 2. Canonicalize (JCS) and sign with the eddsa-jcs-2022 Data Integrity proof.
+    canonical = jcs_canonicalize(unsigned).encode("utf-8")
+    signature = signer.sign(canonical)
+    proof = {
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "created": _iso_now(),
+        "proofPurpose": "assertionMethod",
+        "verificationMethod": signer.verification_method_id(),
+        # base64url (urlsafe, no padding) per eddsa-jcs-2022.
+        "proofValue": base64.urlsafe_b64encode(signature).rstrip(b"=").decode(),
+    }
+    signed_vc = dict(unsigned)
+    signed_vc["proof"] = proof
+    credential_json = jcs_canonicalize(signed_vc)  # store canonical form
+
+    # 3. Persist certificate + credential records.
+    cert = models.Certificate(
+        certificate_id=certificate_id,
+        credential_id=credential_id,
+        recipient_user_id=req.recipient_id,
+        recipient_name=req.recipient_name,
+        certificate_type=req.certificate_type,
+        issued_at=issued_at,
+        valid_from=issued_at,
+        expires_at=req.expires_at,
+        status="ACTIVE",
+        template_version=req.template_version,
+        credential_version=req.credential_version,
+    )
+    db.add(cert)
+    db.flush()
+    cred = models.Credential(
+        certificate_id=certificate_id,
+        credential_json=credential_json,
+        signature=base64.b64encode(signature).decode(),
+    )
+    db.add(cred)
+
+    # 4. Audit.
+    _audit(db, "certificate.issued", certificate_id, req.admin_actor,
+           {"recipient": req.recipient_id, "type": req.certificate_type})
+
+    db.commit()
+
+    # 5. Render visual artifacts (SVG canonical + PDF distribution).
+    verify_url = f"{settings.verify_base_url}/c/{certificate_id}"
+    qr = qr_png_data_uri(verify_url)
+    svg_data = {
+        "recipient_name": req.recipient_name,
+        "achievement_title": req.achievement.title,
+        "achievement_description": req.achievement.description,
+        "certificate_id": certificate_id,
+        "issued_date": _pretty_date(issued_at),
+        "issuer_name": settings.issuer_name,
+        "issuer_legal_name": settings.issuer_legal_name,
+        "verify_url": verify_url,
+        "qr_data_uri": qr,
+        "status_label": "VALID",
+        "credential_id": credential_id,
+    }
+    try:
+        from app.rendering.pdf import svg_to_pdf
+
+        svg = render_svg("certificate_v1.svg", svg_data)
+        pdf = svg_to_pdf(svg, qr_png_bytes(verify_url))
+    except Exception as e:  # rendering must never break issuance
+        svg, pdf = "", b""
+        _audit(db, "certificate.render_failed", certificate_id, "system", {"error": str(e)})
+        db.commit()
+
+    return {
+        "certificate_id": certificate_id,
+        "credential_id": credential_id,
+        "recipient_name": req.recipient_name,
+        "status": "ACTIVE",
+        "verify_url": verify_url,
+        "svg": svg,
+        "pdf_bytes": pdf,
+        "credential": signed_vc,
+    }
+
+
+def verify_signature(credential_json: str) -> tuple[bool, str]:
+    """Re-derive the canonical claim set, drop the proof, re-sign, compare."""
+    import json
+
+    signer = get_signer()
+    vc = json.loads(credential_json)
+    proof = vc.get("proof")
+    if not proof:
+        return False, "missing proof"
+    claim_set = {k: v for k, v in vc.items() if k != "proof"}
+    canonical = jcs_canonicalize(claim_set).encode("utf-8")
+    try:
+        # proofValue is base64url (urlsafe, unpadded) per eddsa-jcs-2022.
+        sig = base64.urlsafe_b64decode(proof["proofValue"] + "=" * (-len(proof["proofValue"]) % 4))
+    except Exception:
+        return False, "bad proofValue"
+    ok = signer.verify(canonical, sig)
+    return ok, "ok" if ok else "signature mismatch"
+
+
+def verify_public(db: Session, certificate_id: str) -> VerificationResult | None:
+    """Anyone can verify a certificate (public endpoint)."""
+    cert = (
+        db.query(models.Certificate)
+        .filter(models.Certificate.certificate_id == certificate_id)
+        .first()
+    )
+    if not cert:
+        return None
+    cred_row = (
+        db.query(models.Credential)
+        .filter(models.Credential.certificate_id == certificate_id)
+        .first()
+    )
+    sig_valid, _ = verify_signature(cred_row.credential_json) if cred_row else (False, "no credential")
+
+    # Compliance transparency fields pulled from the stored VC.
+    cryptosuite = None
+    issuer_did_key = None
+    contexts = None
+    if cred_row:
+        try:
+            import json as _json
+
+            _vc = _json.loads(cred_row.credential_json)
+            cryptosuite = (_vc.get("oxiverse") or {}).get("cryptosuite")
+            issuer_did_key = (_vc.get("issuer") or {}).get("id") if isinstance(_vc.get("issuer"), dict) else _vc.get("issuer")
+            contexts = _vc.get("@context")
+        except Exception:
+            pass
+
+    rev = (
+        db.query(models.Revocation)
+        .filter(models.Revocation.certificate_id == certificate_id)
+        .first()
+    )
+    return VerificationResult(
+        certificate_id=cert.certificate_id,
+        credential_id=cert.credential_id,
+        status=cert.status,
+        signature_valid=sig_valid,
+        recipient_name=cert.recipient_name,
+        achievement_title=cert.__dict__.get("achievement_title", "") or _subject_title(cred_row),
+        issuer_name=settings.issuer_name,
+        issued_at=cert.issued_at,
+        expires_at=cert.expires_at,
+        revoked_at=rev.revoked_at if rev else None,
+        revocation_reason=rev.reason if rev else None,
+        cryptosuite=cryptosuite,
+        issuer_did_key=issuer_did_key,
+        contexts=contexts,
+    )
+
+
+def _subject_title(cred_row) -> str:
+    import json
+
+    if not cred_row:
+        return ""
+    try:
+        vc = json.loads(cred_row.credential_json)
+        ach = vc.get("credentialSubject", {}).get("achievement", {})
+        return ach.get("name") or ach.get("title") or ""
+    except Exception:
+        return ""
+
+
+def revoke_certificate(db: Session, certificate_id: str, reason: str, actor: str) -> bool:
+    cert = (
+        db.query(models.Certificate)
+        .filter(models.Certificate.certificate_id == certificate_id)
+        .first()
+    )
+    if not cert:
+        return False
+    cert.status = "REVOKED"
+    rev = models.Revocation(
+        certificate_id=certificate_id,
+        reason=reason,
+        revoked_at=_iso_now(),
+        revoked_by=actor,
+    )
+    db.add(rev)
+    _audit(db, "certificate.revoked", certificate_id, actor, {"reason": reason})
+    db.commit()
+    return True
+
+
+def suspend_certificate(db: Session, certificate_id: str, reason: str, actor: str) -> bool:
+    cert = (
+        db.query(models.Certificate)
+        .filter(models.Certificate.certificate_id == certificate_id)
+        .first()
+    )
+    if not cert:
+        return False
+    cert.status = "SUSPENDED"
+    _audit(db, "certificate.suspended", certificate_id, actor, {"reason": reason})
+    db.commit()
+    return True
+
+
+def restore_certificate(db: Session, certificate_id: str, actor: str) -> bool:
+    cert = (
+        db.query(models.Certificate)
+        .filter(models.Certificate.certificate_id == certificate_id)
+        .first()
+    )
+    if not cert:
+        return False
+    cert.status = "ACTIVE"
+    _audit(db, "certificate.restored", certificate_id, actor, {})
+    db.commit()
+    return True
+
+
+# --- RLS-scoped holder access -------------------------------------------
+def list_for_holder(db: Session, recipient_user_id: str) -> list[models.Certificate]:
+    """RLS: a holder sees ONLY their own certificates."""
+    return (
+        db.query(models.Certificate)
+        .filter(models.Certificate.recipient_user_id == recipient_user_id)
+        .all()
+    )
+
+
+def get_for_holder(db: Session, recipient_user_id: str, certificate_id: str):
+    """RLS: holder-scoped single read."""
+    return (
+        db.query(models.Certificate)
+        .filter(
+            models.Certificate.recipient_user_id == recipient_user_id,
+            models.Certificate.certificate_id == certificate_id,
+        )
+        .first()
+    )
+
+
+def _audit(db: Session, action: str, certificate_id: str | None, actor: str, detail: dict) -> None:
+    import json
+
+    db.add(
+        models.AuditEvent(
+            action=action,
+            certificate_id=certificate_id,
+            actor=actor,
+            detail=json.dumps(detail),
+        )
+    )
+
+
+def log_audit(db: Session, action: str, certificate_id: str | None, actor: str, detail: dict | None = None) -> None:
+    """Public audit hook (used by download endpoints and external callers)."""
+    _audit(db, action, certificate_id, actor, detail or {})
+    db.commit()

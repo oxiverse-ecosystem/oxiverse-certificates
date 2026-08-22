@@ -1,0 +1,28 @@
+# Oxiverse Certificates — repo-wide ignores
+
+# Secrets / keys (never commit)
+**/.env
+**/*.pem
+**/issuer_key.pem
+
+# Python
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/venv/
+**/*.db
+**/*.sqlite
+
+# Node / Next.js
+node_modules/
+**/.next/
+**/out/
+**/.vercel/
+npm-debug.log*
+
+# Generated artifacts
+**/output/
+
+# OS
+.DS_Store
+Thumbs.db
