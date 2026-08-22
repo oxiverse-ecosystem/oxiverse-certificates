@@ -11,7 +11,7 @@ export default function HomePage() {
   const [id, setId] = useState("");
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col" suppressHydrationWarning>
       <header className="border-b border-slate-200 bg-white">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="font-bold tracking-widest text-sky-500 text-xl">OXIVERSE</div>
@@ -39,7 +39,7 @@ export default function HomePage() {
               <div className="flex items-center gap-2 mb-3 text-slate-500">
                 <ScanLine className="h-4 w-4" /> Verify by certificate ID
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2" suppressHydrationWarning>
                 <input
                   value={id}
                   onChange={(e) => setId(e.target.value)}
