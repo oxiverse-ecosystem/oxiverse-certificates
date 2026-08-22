@@ -92,6 +92,7 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
         expires_at=req.expires_at,
         template_version=req.template_version,
         credential_version=req.credential_version,
+        internship=req.internship.model_dump() if req.internship else None,
     )
 
     # 2. Canonicalize (JCS) and sign with the eddsa-jcs-2022 Data Integrity proof.
@@ -145,6 +146,7 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
     from app.rendering.qr import qr_png_bytes
 
     qr = qr_png_bytes(verify_url, logo_variant="bw", chip_bg="white")
+    internship = req.internship.model_dump() if req.internship else {}
     svg_data = {
         "recipient_name": req.recipient_name,
         "achievement_title": req.achievement.title,
@@ -157,6 +159,12 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
         "status_label": "VALID",
         "qr_png": qr,
         "credential_id": credential_id,
+        "date_of_joining": internship.get("date_of_joining", ""),
+        "date_of_ending": internship.get("date_of_ending", ""),
+        "duration": internship.get("duration", ""),
+        "mission_given": internship.get("mission_given", ""),
+        "key_contributions": internship.get("key_contributions", ""),
+        "program": internship.get("program", ""),
     }
     try:
         from app.rendering.pdf import svg_to_pdf

@@ -42,6 +42,7 @@ def build_credential(
     expires_at: str | None,
     template_version: str,
     credential_version: str,
+    internship: dict | None = None,
 ) -> dict:
     signer = get_signer()
     # Stable, dereferenceable achievement id (urn) so the Achievement object is
@@ -84,6 +85,7 @@ def build_credential(
             "credentialVersion": credential_version,
             "cryptosuite": CRYPTOSUITE,
             "status": "ACTIVE",
+            "internship": internship or None,
         },
     }
     if expires_at:

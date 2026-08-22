@@ -12,11 +12,27 @@ class AchievementIn(BaseModel):
     description: str = ""
 
 
+class InternshipDetails(BaseModel):
+    """Internship-era certificate fields (your Inkscape template's placeholders).
+
+    All optional. Captured into the signed credential's ``oxiverse`` block (never
+    email/account data) and rendered into the template. Privacy-safe.
+    """
+
+    date_of_joining: Optional[str] = None
+    date_of_ending: Optional[str] = None
+    duration: Optional[str] = None
+    mission_given: Optional[str] = None
+    key_contributions: Optional[str] = None
+    program: Optional[str] = None
+
+
 class IssueRequest(BaseModel):
     recipient_id: str  # usr_7H2K...  (NEVER email)
     recipient_name: str
     certificate_type: str = "participation"
     achievement: AchievementIn
+    internship: Optional[InternshipDetails] = None
     valid_from: Optional[str] = None  # ISO8601; defaults to now
     expires_at: Optional[str] = None  # ISO8601; None = no expiration
     template_version: str = "1.0"

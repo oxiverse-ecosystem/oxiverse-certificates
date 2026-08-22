@@ -35,6 +35,9 @@ _PLACEHOLDERS = {
     "{{MISSION_GIVEN}}": "mission_given",
     "{{KEY_CONTRIBUTIONS}}": "key_contributions",
     "{{PROGRAM}}": "program",
+    # The original Inkscape template has a stray-brace typo for duration; accept both forms.
+    "{{DURATION}}": "duration",
+    "{DURATION}}": "duration",
     "{{issuer_name}}": "issuer_name",
     "{{issuer_legal_name}}": "issuer_legal_name",
     "{{verify_url}}": "verify_url",

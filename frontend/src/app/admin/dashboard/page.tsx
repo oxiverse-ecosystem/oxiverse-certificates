@@ -17,21 +17,20 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  adminCheck,
   adminLogout,
   listCertificates,
   issueCertificate,
   revokeCertificate,
   suspendCertificate,
   restoreCertificate,
-  pdfUrl,
-  svgUrl,
-  credentialUrl,
+  downloadBlob,
   type CertificateSummary,
 } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 
 export default function AdminDashboard() {
   const router = useRouter();
+  const { user, signOut, enabled } = useAuth();
   const [certs, setCerts] = useState<CertificateSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -49,11 +48,26 @@ export default function AdminDashboard() {
   }
 
   useEffect(() => {
-    adminCheck().then((ok) => {
-      if (!ok) router.replace("/admin");
-      else load();
-    });
-  }, [router]);
+    if (!user && enabled) {
+      router.replace("/admin");
+      return;
+    }
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router, user, enabled]);
+
+  async function download(certId: string, ext: "pdf" | "svg" | "json") {
+    try {
+      const url = await downloadBlob(certId, ext);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${certId}.${ext}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e: any) {
+      alert("Download failed: " + (e?.message || e));
+    }
+  }
 
   const filtered = certs.filter(
     (c) =>
@@ -76,6 +90,7 @@ export default function AdminDashboard() {
 
   function logout() {
     adminLogout();
+    signOut();
     router.replace("/admin");
   }
 
@@ -85,7 +100,7 @@ export default function AdminDashboard() {
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="font-bold tracking-widest text-sky-500 text-xl">OXIVERSE</div>
           <div className="flex items-center gap-2">
-            <span className="text-sm text-slate-500">Admin</span>
+            <span className="text-sm text-slate-500">{user?.email || "Admin"}</span>
             <Button variant="ghost" size="sm" onClick={logout}>
               <LogOut className="h-4 w-4" /> Logout
             </Button>
@@ -166,15 +181,15 @@ export default function AdminDashboard() {
                       </td>
                       <td className="p-3">
                         <div className="flex items-center justify-end gap-1">
-                          <a href={pdfUrl(c.certificate_id)} target="_blank" rel="noreferrer" title="Download PDF">
-                            <Button variant="ghost" size="sm"><Download className="h-4 w-4" /></Button>
-                          </a>
-                          <a href={svgUrl(c.certificate_id)} target="_blank" rel="noreferrer" title="Download SVG">
-                            <Button variant="ghost" size="sm"><FileImage className="h-4 w-4" /></Button>
-                          </a>
-                          <a href={credentialUrl(c.certificate_id)} target="_blank" rel="noreferrer" title="Download Credential JSON">
-                            <Button variant="ghost" size="sm"><FileJson className="h-4 w-4" /></Button>
-                          </a>
+                          <Button variant="ghost" size="sm" title="Download PDF" onClick={() => download(c.certificate_id, "pdf")}>
+                            <Download className="h-4 w-4" />
+                          </Button>
+                          <Button variant="ghost" size="sm" title="Download SVG" onClick={() => download(c.certificate_id, "svg")}>
+                            <FileImage className="h-4 w-4" />
+                          </Button>
+                          <Button variant="ghost" size="sm" title="Download Credential JSON" onClick={() => download(c.certificate_id, "json")}>
+                            <FileJson className="h-4 w-4" />
+                          </Button>
                           {c.status === "ACTIVE" && (
                             <>
                               <Button variant="ghost" size="sm" title="Suspend" onClick={() => act(suspendCertificate, c.certificate_id, "admin suspend")}>
@@ -230,6 +245,12 @@ function IssueForm({
     certificate_type: "participation",
     title: "",
     description: "",
+    date_of_joining: "",
+    date_of_ending: "",
+    duration: "",
+    mission_given: "",
+    key_contributions: "",
+    program: "",
   });
   const [busy, setBusy] = useState(false);
 
@@ -240,6 +261,15 @@ function IssueForm({
     }
     setBusy(true);
     try {
+      const internshipFields = {
+        date_of_joining: form.date_of_joining,
+        date_of_ending: form.date_of_ending,
+        duration: form.duration,
+        mission_given: form.mission_given,
+        key_contributions: form.key_contributions,
+        program: form.program,
+      };
+      const hasInternship = Object.values(internshipFields).some((v) => v);
       await issueCertificate({
         recipient_id: form.recipient_id,
         recipient_name: form.recipient_name,
@@ -249,6 +279,7 @@ function IssueForm({
           title: form.title,
           description: form.description,
         },
+        ...(hasInternship ? { internship: internshipFields } : {}),
       });
       onDone();
     } catch (e: any) {
@@ -285,6 +316,30 @@ function IssueForm({
         <label className="text-sm text-slate-600 col-span-2">
           Description
           <textarea className={field} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        </label>
+        <label className="text-sm text-slate-600">
+          Date of Joining
+          <input className={field} value={form.date_of_joining} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value })} placeholder="2026-01-05" />
+        </label>
+        <label className="text-sm text-slate-600">
+          Date of Ending
+          <input className={field} value={form.date_of_ending} onChange={(e) => setForm({ ...form, date_of_ending: e.target.value })} placeholder="2026-07-05" />
+        </label>
+        <label className="text-sm text-slate-600">
+          Duration
+          <input className={field} value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="6 months" />
+        </label>
+        <label className="text-sm text-slate-600">
+          Program
+          <input className={field} value={form.program} onChange={(e) => setForm({ ...form, program: e.target.value })} placeholder="Intern Participation" />
+        </label>
+        <label className="text-sm text-slate-600 col-span-2">
+          Mission Given
+          <input className={field} value={form.mission_given} onChange={(e) => setForm({ ...form, mission_given: e.target.value })} placeholder="Privacy-first search indexing" />
+        </label>
+        <label className="text-sm text-slate-600 col-span-2">
+          Key Contributions
+          <input className={field} value={form.key_contributions} onChange={(e) => setForm({ ...form, key_contributions: e.target.value })} placeholder="Built the crawler health-check" />
         </label>
         <div className="col-span-2 flex justify-end gap-2">
           <Button variant="outline" onClick={onDone}>Cancel</Button>

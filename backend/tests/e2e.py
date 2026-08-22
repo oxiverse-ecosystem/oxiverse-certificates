@@ -153,5 +153,27 @@ print("== 10. Unknown certificate -> 404 ==")
 unk = client.get("/c/OXI-INT-2026-ZZZZZZ")
 check("unknown cert 404", unk.status_code == 404, unk.status_code)
 
+print("== 11. Internship fields flow into VC + SVG (no placeholder leak) ==")
+intern = client.post("/admin/certificates", headers=ADMIN, json={
+    "recipient_id": "usr_intern_e2e",
+    "recipient_name": "Intern Person",
+    "certificate_type": "internship",
+    "achievement": {"type": "Internship", "title": "Pre-Operator Training", "description": "onboarding"},
+    "internship": {
+        "date_of_joining": "2026-01-05", "date_of_ending": "2026-07-05",
+        "duration": "6 months", "mission_given": "Privacy-first indexing",
+        "key_contributions": "Crawler health-check", "program": "Intern Participation",
+    },
+})
+check("internship issue 200", intern.status_code == 200, intern.text)
+icid = intern.json()["certificate_id"]
+icred = client.get(f"/admin/certificates/{icid}/credential.json", headers=ADMIN).json()
+check("VC carries internship block", icred.get("oxiverse", {}).get("internship", {}).get("duration") == "6 months", icred)
+isvg = client.get(f"/admin/certificates/{icid}/download.svg", headers=ADMIN).text
+check("SVG has no leaked internship placeholders",
+      all(p not in isvg for p in ["{{DOJ}}", "{{DOE}}", "{{DURATION}}", "{DURATION}}",
+                                  "{{MISSION_GIVEN}}", "{{KEY_CONTRIBUTIONS}}", "{{PROGRAM}}"]), "leak")
+check("SVG renders duration value", "6 months" in isvg, "duration missing")
+
 print(f"\n==== RESULT: {passed} passed, {failed} failed ====")
 sys.exit(1 if failed else 0)

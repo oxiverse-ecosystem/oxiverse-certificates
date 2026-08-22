@@ -1,5 +1,11 @@
 // Frontend API client for Oxiverse Certificates backend.
 // Backend is the brain/trust layer; this is the "face".
+//
+// Auth: when Supabase is configured, admin/holder calls send the Supabase-issued
+// access token as a Bearer header (verified server-side by the backend). When
+// Supabase is absent, we fall back to the PoC dev admin token (localStorage).
+
+import { currentAccessToken } from "@/lib/supabase";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
@@ -32,8 +38,16 @@ export interface CertificateSummary {
   credential_version: string;
 }
 
-function adminToken(): string {
+// Dev-token fallback (PoC mode only; Supabase disabled).
+function devToken(): string {
   return localStorage.getItem("oxi_admin_token") || "";
+}
+
+// Resolves the auth header value: Supabase JWT if signed in, else dev token.
+async function authHeader(): Promise<string> {
+  const jwt = await currentAccessToken();
+  if (jwt) return `Bearer ${jwt}`;
+  return `Bearer ${devToken()}`;
 }
 
 async function jsonOrThrow(res: Response) {
@@ -54,13 +68,14 @@ export async function verifyCertificate(
 
 export async function adminCheck(): Promise<boolean> {
   const res = await fetch(`${API_BASE}/admin/me`, {
-    headers: { Authorization: `Bearer ${adminToken()}` },
+    headers: { Authorization: await authHeader() },
   });
   return res.ok;
 }
 
 export async function adminLogin(token: string): Promise<boolean> {
-  // Verify token server-side before storing locally.
+  // Verify dev token server-side before storing locally (Supabase path uses the
+  // Supabase session instead — see lib/auth-context.tsx).
   const res = await fetch(`${API_BASE}/admin/me`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -77,7 +92,7 @@ export function adminLogout() {
 
 export async function listCertificates(): Promise<CertificateSummary[]> {
   const res = await fetch(`${API_BASE}/admin/certificates`, {
-    headers: { Authorization: `Bearer ${adminToken()}` },
+    headers: { Authorization: await authHeader() },
   });
   return jsonOrThrow(res);
 }
@@ -87,6 +102,14 @@ export async function issueCertificate(payload: {
   recipient_name: string;
   certificate_type: string;
   achievement: { type: string; title: string; description: string };
+  internship?: {
+    date_of_joining?: string;
+    date_of_ending?: string;
+    duration?: string;
+    mission_given?: string;
+    key_contributions?: string;
+    program?: string;
+  };
   valid_from?: string;
   expires_at?: string;
 }): Promise<any> {
@@ -94,7 +117,7 @@ export async function issueCertificate(payload: {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${adminToken()}`,
+      Authorization: await authHeader(),
     },
     body: JSON.stringify(payload),
   });
@@ -111,7 +134,7 @@ export async function revokeCertificate(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken()}`,
+        Authorization: await authHeader(),
       },
       body: JSON.stringify({ reason: reason || "admin revoke", actor: "admin" }),
     }
@@ -129,7 +152,7 @@ export async function suspendCertificate(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken()}`,
+        Authorization: await authHeader(),
       },
       body: JSON.stringify({ reason: reason || "admin suspend", actor: "admin" }),
     }
@@ -142,28 +165,25 @@ export async function restoreCertificate(certificateId: string): Promise<any> {
     `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/restore`,
     {
       method: "POST",
-      headers: { Authorization: `Bearer ${adminToken()}` },
+      headers: { Authorization: await authHeader() },
     }
   );
   return jsonOrThrow(res);
 }
 
-export function pdfUrl(certificateId: string): string {
-  return `${API_BASE}/admin/certificates/${encodeURIComponent(
-    certificateId
-  )}/download.pdf?token=${encodeURIComponent(adminToken())}`;
-}
-
-export function svgUrl(certificateId: string): string {
-  return `${API_BASE}/admin/certificates/${encodeURIComponent(
-    certificateId
-  )}/download.svg?token=${encodeURIComponent(adminToken())}`;
-}
-
-export function credentialUrl(certificateId: string): string {
-  return `${API_BASE}/admin/certificates/${encodeURIComponent(
-    certificateId
-  )}/credential.json?token=${encodeURIComponent(adminToken())}`;
+// Secure download: fetch with the auth header and return a blob object URL
+// (avoids leaking the JWT in a query string). Caller must revoke the URL.
+export async function downloadBlob(
+  certificateId: string,
+  ext: "pdf" | "svg" | "json"
+): Promise<string> {
+  const res = await fetch(
+    `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}`,
+    { headers: { Authorization: await authHeader() } }
+  );
+  if (!res.ok) throw new Error(`${res.status}: download failed`);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 export function qrUrl(certificateId: string): string {
