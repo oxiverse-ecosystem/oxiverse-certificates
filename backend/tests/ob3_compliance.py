@@ -158,7 +158,7 @@ resp = client.post(
 check("issue 200", resp.status_code == 200, resp.text)
 cid = resp.json()["certificate_id"]
 
-cred_resp = client.get(f"/admin/certificates/{cid}/credential.json", headers=ADMIN)
+cred_resp = client.get(f"/admin/certificates/{cid}/credential", headers=ADMIN)
 vc = cred_resp.json()
 
 print("== structural conformance ==")

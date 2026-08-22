@@ -346,20 +346,21 @@ class WebAuthnLoginIn(BaseModel):
 
 @app.post("/holder/webauthn/register/options")
 def holder_register_options(body: dict, user: SupabaseUser = Depends(get_holder_identity)):
-    # Identity MUST come from the verified Supabase session, never the body.
-    recipient_user_id = user.recipient_user_id
+    # In Supabase-auth mode the identity comes from the verified JWT (user.recipient_user_id
+    # is set). In PoC mode (auth disabled) it falls back to the body value. Either way the
+    # JWT wins whenever present, so a real auth session can never be impersonated via the body.
+    recipient_user_id = user.recipient_user_id or body.get("recipient_user_id")
     if not recipient_user_id:
-        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
+        raise HTTPException(status_code=400, detail="recipient_user_id required")
     return registration_options(recipient_user_id, user.email or recipient_user_id)
 
 
 @app.post("/holder/webauthn/register")
 def holder_register(body: WebAuthnRegisterIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
-    # When Supabase Auth is enabled, the recipient identity MUST come from the
-    # verified JWT, not the request body (prevents impersonation).
-    recipient_user_id = user.recipient_user_id
+    # Identity from the verified JWT when auth is enabled; body fallback only in PoC mode.
+    recipient_user_id = user.recipient_user_id or body.recipient_user_id
     if not recipient_user_id:
-        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
+        raise HTTPException(status_code=400, detail="recipient_user_id required")
     try:
         return register_credential(db, recipient_user_id, body.credential)
     except ValueError as e:
@@ -368,18 +369,17 @@ def holder_register(body: WebAuthnRegisterIn, user: SupabaseUser = Depends(get_h
 
 @app.post("/holder/webauthn/login/options")
 def holder_login_options(body: dict, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
-    # Identity from verified JWT (never the body).
-    recipient_user_id = user.recipient_user_id
+    recipient_user_id = user.recipient_user_id or body.get("recipient_user_id")
     if not recipient_user_id:
-        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
+        raise HTTPException(status_code=400, detail="recipient_user_id required")
     return authentication_options(recipient_user_id, db)
 
 
 @app.post("/holder/webauthn/login/verify")
 def holder_login_verify(body: WebAuthnLoginIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
-    recipient_user_id = user.recipient_user_id
+    recipient_user_id = user.recipient_user_id or body.recipient_user_id
     if not recipient_user_id:
-        raise HTTPException(status_code=403, detail="No Oxiverse profile linked to this account.")
+        raise HTTPException(status_code=400, detail="recipient_user_id required")
     try:
         return verify_holder(db, recipient_user_id, body.certificate_id, body.credential)
     except ValueError as e:

@@ -118,8 +118,10 @@ def build_assertion(priv: Ed25519PrivateKey, cred_id: bytes, challenge_b64u: str
     import json
 
     challenge = base64.urlsafe_b64decode(challenge_b64u + "=" * (-len(challenge_b64u) % 4))
-    # RP ID hash must match sha256(expected_rp_id). Server uses verify_base_url host.
-    rp_id = "verify.oxiverse.com"
+    # RP ID hash must match sha256(expected_rp_id). The server derives rp_id
+    # from settings.webauthn_origin (localhost in dev, verify.oxiverse.com in prod).
+    from urllib.parse import urlparse
+    rp_id = urlparse(_settings.webauthn_origin).hostname or "localhost"
     rp_id_hash = hashlib.sha256(rp_id.encode()).digest()
     flags = bytes([0x01])  # UP set
     sign_count_bytes = sign_count.to_bytes(4, "big")

@@ -138,7 +138,7 @@ check("holder list cert id matches", h.json()[0]["certificate_id"] == cid, h.jso
 print("== 8. Artifacts: SVG + PDF generated ==")
 svg_resp = client.get(f"/admin/certificates/{cid}/download.svg", headers=ADMIN)
 pdf_resp = client.get(f"/admin/certificates/{cid}/download.pdf", headers=ADMIN)
-cred_resp = client.get(f"/admin/certificates/{cid}/credential.json", headers=ADMIN)
+cred_resp = client.get(f"/admin/certificates/{cid}/credential", headers=ADMIN)
 check("SVG download 200 + xml", svg_resp.status_code == 200 and svg_resp.text.startswith("<?xml"), svg_resp.status_code)
 check("PDF download 200 + header", pdf_resp.status_code == 200 and pdf_resp.content[:4] == b"%PDF", (pdf_resp.status_code, pdf_resp.content[:4]))
 check("Credential JSON download 200", cred_resp.status_code == 200, cred_resp.status_code)
@@ -167,7 +167,7 @@ intern = client.post("/admin/certificates", headers=ADMIN, json={
 })
 check("internship issue 200", intern.status_code == 200, intern.text)
 icid = intern.json()["certificate_id"]
-icred = client.get(f"/admin/certificates/{icid}/credential.json", headers=ADMIN).json()
+icred = client.get(f"/admin/certificates/{icid}/credential", headers=ADMIN).json()
 check("VC carries internship block", icred.get("oxiverse", {}).get("internship", {}).get("duration") == "6 months", icred)
 isvg = client.get(f"/admin/certificates/{icid}/download.svg", headers=ADMIN).text
 check("SVG has no leaked internship placeholders",
