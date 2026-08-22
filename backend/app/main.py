@@ -15,11 +15,15 @@ from __future__ import annotations
 import io
 import os
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+import logging
+
+logger = logging.getLogger("oxiverse.api")
+logging.basicConfig(level=logging.INFO)
 
 from app.config import settings
 from app.db import SessionLocal, init_db
@@ -277,7 +281,8 @@ def download_pdf(certificate_id: str, db: Session = Depends(get_db),
         raise HTTPException(status_code=404, detail="PDF not generated")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "pdf"})
     return Response(content=open(path, "rb").read(), media_type="application/pdf",
-                    headers={"Content-Disposition": f"attachment; filename={certificate_id}.pdf"})
+                    headers={"Content-Disposition": f"attachment; filename={certificate_id}.pdf",
+                             "Cache-Control": "no-store"})
 
 
 @app.get("/admin/certificates/{certificate_id}/download.svg")
@@ -289,17 +294,24 @@ def download_svg(certificate_id: str, db: Session = Depends(get_db),
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="SVG not generated")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "svg"})
-    return Response(content=open(path, "r", encoding="utf-8").read(), media_type="image/svg+xml")
+    return Response(content=open(path, "r", encoding="utf-8").read(), media_type="image/svg+xml",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/admin/certificates/{certificate_id}/credential.json")
-def download_credential(certificate_id: str, db: Session = Depends(get_db),
+def download_credential(certificate_id: str, request: Request, db: Session = Depends(get_db),
                         _admin: str = Depends(require_admin_flex)):
+    logger.info("[DL-CRED] cert_id=%r admin=%r origin=%r auth_prefix=%r",
+                certificate_id, _admin, request.headers.get("origin"),
+                (request.headers.get("authorization") or "")[:25])
     row = db.query(models.Credential).filter_by(certificate_id=certificate_id).first()
+    logger.info("[DL-CRED] row found=%s has_json=%s", row is not None,
+                bool(row and row.credential_json))
     if not row:
         raise HTTPException(status_code=404, detail="Credential not found")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "json"})
-    return Response(content=row.credential_json, media_type="application/json")
+    return Response(content=row.credential_json, media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")

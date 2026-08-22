@@ -192,10 +192,9 @@ export async function downloadBlob(
   certificateId: string,
   ext: "pdf" | "svg" | "json"
 ): Promise<string> {
-  const res = await apiFetch(
-    `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}`,
-    { headers: { Authorization: await authHeader() } }
-  );
+  // Cache-bust so Firefox never replays a cached 404 for this endpoint.
+  const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}?cb=${Date.now()}`;
+  const res = await apiFetch(url, { headers: { Authorization: await authHeader() } });
   if (!res.ok) throw new Error(`${res.status}: download failed`);
   const blob = await res.blob();
   return URL.createObjectURL(blob);

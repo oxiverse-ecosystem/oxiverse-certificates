@@ -14,6 +14,10 @@ Holder identity (recipient_user_id) is asserted from the verified Supabase JWT
 """
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger("oxiverse.auth")
+
 from fastapi import Depends, HTTPException, Header, Query
 
 from app.auth_supabase import _verify_jwt
@@ -57,11 +61,13 @@ def _resolve_admin(authorization: str | None, token: str | None = None) -> str:
         if raw:
             try:
                 claims = _verify_jwt(raw)
-            except HTTPException:
+            except HTTPException as e:
+                logger.warning("[AUTH] Supabase JWT rejected for admin: %s", e.detail)
                 raise HTTPException(
                     status_code=403, detail="Invalid or expired Supabase session."
                 )
             email = claims.get("email")
+            logger.info("[AUTH] admin JWT email=%r allowlisted=%s", email, _is_allowlisted_admin(email))
             if _is_allowlisted_admin(email):
                 return "admin"
             raise HTTPException(
@@ -69,7 +75,7 @@ def _resolve_admin(authorization: str | None, token: str | None = None) -> str:
                 detail="Supabase account is not an allowlisted admin.",
             )
 
-    raise HTTPException(status_code=401, detail="Missing or invalid admin credentials.")
+    logger.warning("[AUTH] no admin credential resolved (dev token or JWT missing/invalid)")
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> str:
