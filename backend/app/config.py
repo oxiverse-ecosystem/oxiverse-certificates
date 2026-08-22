@@ -46,6 +46,13 @@ class Settings(BaseSettings):
 
     verify_base_url: str = "https://verify.oxiverse.com"
 
+    # Supabase Auth (Phase 5). All optional: if unset, the backend runs in PoC
+    # mode using the dev admin bearer token and placeholder profiles.
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""  # used to verify user JWTs server-side
+
     template_dir: Path = BACKEND_DIR / "app" / "templates"
     output_dir: str = str(BACKEND_DIR / "output")
 

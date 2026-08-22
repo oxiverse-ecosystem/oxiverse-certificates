@@ -9,3 +9,5 @@ Pillow
 PyMuPDF
 cairosvg
 psycopg[binary]
+supabase-auth
+PyJWT

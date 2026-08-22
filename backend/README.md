@@ -94,6 +94,8 @@ recipient `usr_…` id and minimal metadata. Listed via `GET /admin/audit`.
 
 ## Phase status
 Built & verified: P1 engine, P2 public verify, P3 VC+signing (eddsa-jcs-2022),
-P4 ownership/RLS, P6 WebAuthn holder-verification, P7 OB3 compliance, P8 admin,
-P13 audit. Remaining: P5 Supabase Auth (when DB activated), P9/P10 UI polish,
-P14 deploy, and a full conformance test against the W3C VC test suite.
+P4 ownership/RLS, **P5 Supabase Auth** (JWT verification + signup creating real
+profiles, endpoints `/auth/status`, `/auth/signup`, `/auth/me`; holder WebAuthn
+endpoints now require a verified session when auth is enabled), P6 WebAuthn
+holder-verification, P7 OB3 compliance, P8 admin, P13 audit.
+Remaining: P9/P10 UI polish, P14 deploy, and a full W3C VC conformance suite.

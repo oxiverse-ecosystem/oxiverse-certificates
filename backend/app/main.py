@@ -32,6 +32,7 @@ from app.schemas import (
     VerificationResult,
 )
 from app.security.auth import require_admin, require_admin_flex, require_holder
+from app.auth_supabase import get_holder_identity
 from app.services import certificate_service as svc
 
 app = FastAPI(title="Oxiverse Certificates API", version="0.1.0")
@@ -132,7 +133,7 @@ def admin_restore(certificate_id: str, db: Session = Depends(get_db),
 # --- Holder-scoped (RLS) ------------------------------------------------
 @app.get("/holder/{recipient_user_id}/certificates", response_model=list[CertificateSummary])
 def holder_list(recipient_user_id: str, db: Session = Depends(get_db),
-                _uid: str = Depends(require_holder)):
+                _uid: str = Depends(get_holder_identity)):
     rows = svc.list_for_holder(db, recipient_user_id)
     return [
         CertificateSummary(
@@ -156,6 +157,53 @@ from app.webauthn_service import (
     registration_options,
     verify_holder,
 )
+from app.auth_supabase import (
+    auth_enabled,
+    get_current_user,
+    require_holder,
+    signup_user,
+    SupabaseUser,
+)
+
+
+# --- Phase 5: Supabase Auth -------------------------------------------------
+class SignupIn(BaseModel):
+    email: str
+    password: str
+    recipient_user_id: str
+    display_name: str
+
+
+@app.get("/auth/status")
+def auth_status():
+    return {
+        "supabase_auth_enabled": auth_enabled(),
+        "mode": "supabase" if auth_enabled() else "poc-dev-token",
+    }
+
+
+@app.post("/auth/signup")
+def auth_signup(body: SignupIn, db: Session = Depends(get_db)):
+    """Create a Supabase auth user + linked Oxiverse profile (real uuid).
+
+    Requires Supabase keys configured. In PoC mode (keys absent) this returns
+    503 so the caller knows to configure SUPABASE_* or use the dev token.
+    """
+    try:
+        result = signup_user(body.email, body.password, body.recipient_user_id, body.display_name)
+    except HTTPException as e:
+        raise e
+    return result
+
+
+@app.get("/auth/me")
+def auth_me(user: SupabaseUser = Depends(get_current_user)):
+    return {
+        "auth_id": user.user_id,
+        "recipient_user_id": user.recipient_user_id,
+        "email": user.email,
+        "display_name": user.profile.display_name if user.profile else None,
+    }
 
 
 class WebAuthnRegisterIn(BaseModel):
@@ -178,22 +226,30 @@ def holder_register_options(body: dict):
 
 
 @app.post("/holder/webauthn/register")
-def holder_register(body: WebAuthnRegisterIn, db: Session = Depends(get_db)):
+def holder_register(body: WebAuthnRegisterIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
+    # When Supabase Auth is enabled, the recipient identity MUST come from the
+    # verified JWT, not the request body (prevents impersonation).
+    recipient_user_id = user.recipient_user_id or body.recipient_user_id
     try:
-        return register_credential(db, body.recipient_user_id, body.credential)
+        return register_credential(db, recipient_user_id, body.credential)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/holder/webauthn/login/options")
-def holder_login_options(body: dict, db: Session = Depends(get_db)):
-    return authentication_options(body["recipient_user_id"], db)
+def holder_login_options(body: dict, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
+    # Identity from verified JWT when auth is enabled; body value only in PoC.
+    recipient_user_id = user.recipient_user_id or body.get("recipient_user_id")
+    if not recipient_user_id:
+        raise HTTPException(status_code=400, detail="recipient_user_id required")
+    return authentication_options(recipient_user_id, db)
 
 
 @app.post("/holder/webauthn/login/verify")
-def holder_login_verify(body: WebAuthnLoginIn, db: Session = Depends(get_db)):
+def holder_login_verify(body: WebAuthnLoginIn, user: SupabaseUser = Depends(get_holder_identity), db: Session = Depends(get_db)):
+    recipient_user_id = user.recipient_user_id or body.recipient_user_id
     try:
-        return verify_holder(db, body.recipient_user_id, body.certificate_id, body.credential)
+        return verify_holder(db, recipient_user_id, body.certificate_id, body.credential)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

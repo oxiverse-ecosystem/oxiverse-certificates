@@ -24,8 +24,8 @@ from app import models
 
 ADMIN = {"Authorization": "Bearer dev-admin-token-change-me"}
 
-# Fresh DB each run
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "oxiverse_certs.db")
+# Fresh DB each run (must match the DATABASE_URL set above)
+DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "test_oxiverse.db")
 if os.path.exists(DB_PATH):
     os.remove(DB_PATH)
 for f in os.listdir(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")) if os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")) else []:
