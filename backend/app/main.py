@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import SessionLocal, init_db
+from app import models
 from app.rendering.qr import qr_png_bytes
 from app.schemas import (
     CertificateSummary,
@@ -294,8 +295,7 @@ def download_svg(certificate_id: str, db: Session = Depends(get_db),
 @app.get("/admin/certificates/{certificate_id}/credential.json")
 def download_credential(certificate_id: str, db: Session = Depends(get_db),
                         _admin: str = Depends(require_admin_flex)):
-    row = db.query(__import__("app.models", fromlist=["Credential"]).Credential).filter_by(
-        certificate_id=certificate_id).first()
+    row = db.query(models.Credential).filter_by(certificate_id=certificate_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Credential not found")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "json"})
