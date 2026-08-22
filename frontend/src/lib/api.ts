@@ -195,7 +195,10 @@ export async function downloadBlob(
   // Cache-bust so Firefox never replays a cached 404 for this endpoint.
   const url = `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}?cb=${Date.now()}`;
   const res = await apiFetch(url, { headers: { Authorization: await authHeader() } });
-  if (!res.ok) throw new Error(`${res.status}: download failed`);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`${res.status} ${url} :: ${body}`);
+  }
   const blob = await res.blob();
   return URL.createObjectURL(blob);
 }

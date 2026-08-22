@@ -308,7 +308,7 @@ def download_credential(certificate_id: str, request: Request, db: Session = Dep
     logger.info("[DL-CRED] row found=%s has_json=%s", row is not None,
                 bool(row and row.credential_json))
     if not row:
-        raise HTTPException(status_code=404, detail="Credential not found")
+        raise HTTPException(status_code=404, detail=f"Credential not found for {certificate_id!r}")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "json"})
     return Response(content=row.credential_json, media_type="application/json",
                     headers={"Cache-Control": "no-store"})

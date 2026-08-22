@@ -76,6 +76,7 @@ def _resolve_admin(authorization: str | None, token: str | None = None) -> str:
             )
 
     logger.warning("[AUTH] no admin credential resolved (dev token or JWT missing/invalid)")
+    raise HTTPException(status_code=401, detail="Missing or invalid admin credentials.")
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> str:
