@@ -270,6 +270,9 @@ def download_pdf(certificate_id: str, db: Session = Depends(get_db),
                  _admin: str = Depends(require_admin_flex)):
     path = os.path.join(settings.output_dir, f"{certificate_id}.pdf")
     if not os.path.exists(path):
+        # Lazy regeneration: re-render from the stored Certificate + signed VC.
+        svc.regenerate_artifacts(certificate_id, db)
+    if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="PDF not generated")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "pdf"})
     return Response(content=open(path, "rb").read(), media_type="application/pdf",
@@ -280,6 +283,8 @@ def download_pdf(certificate_id: str, db: Session = Depends(get_db),
 def download_svg(certificate_id: str, db: Session = Depends(get_db),
                  _admin: str = Depends(require_admin_flex)):
     path = os.path.join(settings.output_dir, f"{certificate_id}.svg")
+    if not os.path.exists(path):
+        svc.regenerate_artifacts(certificate_id, db)
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="SVG not generated")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "svg"})

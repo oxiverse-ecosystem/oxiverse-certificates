@@ -197,6 +197,71 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
     }
 
 
+def regenerate_artifacts(certificate_id: str, db: Session) -> tuple[str, bytes]:
+    """Re-render SVG+PDF for an already-issued cert whose on-disk file is missing.
+
+    Source of truth: the Certificate row + the stored signed Credential JSON (VC).
+    Used by the admin download endpoints so certs issued before on-disk persistence
+    (or whose files were cleaned) can still be downloaded. Never re-signs — the VC
+    is reused as-is.
+    """
+    import json
+
+    from fastapi import HTTPException
+
+    cert = db.query(models.Certificate).filter_by(certificate_id=certificate_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    cred = db.query(models.Credential).filter_by(certificate_id=certificate_id).first()
+    vc = json.loads(cred.credential_json) if cred and cred.credential_json else {}
+    oxi = vc.get("oxiverse", {}) or {}
+    internship = oxi.get("internship", {}) or {}
+
+    from app.rendering.qr import qr_png_bytes
+
+    verify_url = f"{settings.verify_base_url}/c/{certificate_id}"
+    qr = qr_png_bytes(verify_url, logo_variant="bw", chip_bg="white")
+
+    issued = cert.issued_at
+    if isinstance(issued, datetime.datetime):
+        issued_date = issued.strftime("%d %B %Y")
+    else:
+        issued_date = str(issued or "")
+
+    svg_data = {
+        "recipient_name": cert.recipient_name,
+        "achievement_title": vc.get("name", ""),
+        "achievement_description": vc.get("description", ""),
+        "issued_date": issued_date,
+        "issuer_name": settings.issuer_name,
+        "issuer_legal_name": settings.issuer_legal_name,
+        "verify_url": verify_url,
+        "status_label": cert.status,
+        "qr_png": qr,
+        "credential_id": cert.credential_id,
+        "date_of_joining": internship.get("date_of_joining", ""),
+        "date_of_ending": internship.get("date_of_ending", ""),
+        "duration": internship.get("duration", ""),
+        "mission_given": internship.get("mission_given", ""),
+        "key_contributions": internship.get("key_contributions", ""),
+        "program": internship.get("program", ""),
+    }
+    from app.rendering.svg import render_svg
+    from app.rendering.pdf import svg_to_pdf
+
+    svg = render_svg(svg_data)
+    pdf = svg_to_pdf(svg)
+    os.makedirs(settings.output_dir, exist_ok=True)
+    svg_path = os.path.join(settings.output_dir, f"{certificate_id}.svg")
+    pdf_path = os.path.join(settings.output_dir, f"{certificate_id}.pdf")
+    with open(svg_path, "w", encoding="utf-8") as fh:
+        fh.write(svg)
+    if pdf:
+        with open(pdf_path, "wb") as fh:
+            fh.write(pdf)
+    return svg, pdf
+
+
 def verify_signature(credential_json: str) -> tuple[bool, str]:
     """Re-derive the canonical claim set, drop the proof, re-sign, compare."""
     import json
