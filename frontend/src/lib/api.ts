@@ -58,25 +58,40 @@ async function jsonOrThrow(res: Response) {
   return res.json();
 }
 
+// Wraps a fetch so network/CORS failures become a clean thrown Error (instead of
+// an unhandled promise rejection / console "NetworkError"). Callers already
+// catch, but this keeps the failure deterministic.
+async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return fetch(url, init);
+  } catch (e: any) {
+    throw new Error(`network: ${e?.message || e}`);
+  }
+}
+
 // Public verification (no auth) — what a QR scan resolves to.
 export async function verifyCertificate(
   certificateId: string
 ): Promise<VerificationResult> {
-  const res = await fetch(`${API_BASE}/c/${encodeURIComponent(certificateId)}`);
+  const res = await apiFetch(`${API_BASE}/c/${encodeURIComponent(certificateId)}`);
   return jsonOrThrow(res);
 }
 
 export async function adminCheck(): Promise<boolean> {
-  const res = await fetch(`${API_BASE}/admin/me`, {
-    headers: { Authorization: await authHeader() },
-  });
-  return res.ok;
+  try {
+    const res = await apiFetch(`${API_BASE}/admin/me`, {
+      headers: { Authorization: await authHeader() },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function adminLogin(token: string): Promise<boolean> {
   // Verify dev token server-side before storing locally (Supabase path uses the
   // Supabase session instead — see lib/auth-context.tsx).
-  const res = await fetch(`${API_BASE}/admin/me`, {
+  const res = await apiFetch(`${API_BASE}/admin/me`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (res.ok) {
@@ -91,7 +106,7 @@ export function adminLogout() {
 }
 
 export async function listCertificates(): Promise<CertificateSummary[]> {
-  const res = await fetch(`${API_BASE}/admin/certificates`, {
+  const res = await apiFetch(`${API_BASE}/admin/certificates`, {
     headers: { Authorization: await authHeader() },
   });
   return jsonOrThrow(res);
@@ -113,7 +128,7 @@ export async function issueCertificate(payload: {
   valid_from?: string;
   expires_at?: string;
 }): Promise<any> {
-  const res = await fetch(`${API_BASE}/admin/certificates`, {
+  const res = await apiFetch(`${API_BASE}/admin/certificates`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -128,7 +143,7 @@ export async function revokeCertificate(
   certificateId: string,
   reason?: string
 ): Promise<any> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/revoke`,
     {
       method: "POST",
@@ -146,7 +161,7 @@ export async function suspendCertificate(
   certificateId: string,
   reason?: string
 ): Promise<any> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/suspend`,
     {
       method: "POST",
@@ -161,7 +176,7 @@ export async function suspendCertificate(
 }
 
 export async function restoreCertificate(certificateId: string): Promise<any> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/restore`,
     {
       method: "POST",
@@ -177,7 +192,7 @@ export async function downloadBlob(
   certificateId: string,
   ext: "pdf" | "svg" | "json"
 ): Promise<string> {
-  const res = await fetch(
+  const res = await apiFetch(
     `${API_BASE}/admin/certificates/${encodeURIComponent(certificateId)}/download.${ext}`,
     { headers: { Authorization: await authHeader() } }
   );
@@ -203,7 +218,7 @@ export async function holderRegisterOptions(
   recipientUserId: string,
   recipientName: string
 ) {
-  const res = await fetch(`${API_BASE}/holder/webauthn/register/options`, {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/register/options`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ recipient_user_id: recipientUserId, recipient_name: recipientName }),
@@ -216,7 +231,7 @@ export async function holderRegister(
   recipientName: string,
   credential: unknown
 ) {
-  const res = await fetch(`${API_BASE}/holder/webauthn/register`, {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ recipient_user_id: recipientUserId, recipient_name: recipientName, credential }),
@@ -225,7 +240,7 @@ export async function holderRegister(
 }
 
 export async function holderLoginOptions(recipientUserId: string) {
-  const res = await fetch(`${API_BASE}/holder/webauthn/login/options`, {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/login/options`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ recipient_user_id: recipientUserId }),
@@ -238,7 +253,7 @@ export async function holderLoginVerify(
   certificateId: string,
   credential: unknown
 ): Promise<HolderVerifyResult> {
-  const res = await fetch(`${API_BASE}/holder/webauthn/login/verify`, {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/login/verify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

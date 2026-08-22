@@ -38,9 +38,19 @@ from app.services import certificate_service as svc
 app = FastAPI(title="Oxiverse Certificates API", version="0.1.0")
 
 # Browser (Next.js dev server) -> backend calls. Tighten origin in production.
+# CORS origins now include the dev ports (3000/3001) and can be overridden via
+# OXI_CORS_ORIGINS (comma-separated) for staging/production.
+_cors_origins = [o.strip() for o in (os.environ.get("OXI_CORS_ORIGINS") or "").split(",") if o.strip()]
+if not _cors_origins:
+    _cors_origins = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+    ]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
