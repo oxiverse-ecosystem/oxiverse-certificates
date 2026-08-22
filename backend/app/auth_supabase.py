@@ -121,42 +121,48 @@ def auth_enabled() -> bool:
 
 
 # --- Server-side signup (uses service-role key; bypasses RLS) --------------
-def create_supabase_client(admin: bool = True):
-    """Build a supabase-auth client. admin=True uses the service-role key.
-
-    Returns None if Supabase is not configured (caller should handle PoC mode).
-    """
-    if not settings.supabase_url:
-        return None
-    key = settings.supabase_service_role_key if admin else settings.supabase_anon_key
-    if not key:
-        return None
-    from supabase_auth import GoTrueClient
-
-    return GoTrueClient(
-        url=f"{settings.supabase_url}/auth/v1",
-        headers={"apikey": key, "Authorization": f"Bearer {key}"},
-    )
-
-
 def signup_user(email: str, password: str, recipient_user_id: str, display_name: str) -> dict:
     """Create a Supabase auth user + linked Oxiverse profile (real uuid).
 
     Service-role key is used so the backend can create the user server-side.
+    Closed admin allowlist is enforced: only ADMIN_ALLOWLIST emails may be
+    created. Public Supabase signup should also be disabled in the dashboard.
     Returns the created auth user dict (includes the uuid `id`).
     """
-    client = create_supabase_client(admin=True)
-    if client is None:
+    if email.lower() not in {e.lower() for e in settings.admin_allowlist}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Signup is restricted to allowlisted admin emails.",
+        )
+    if not settings.supabase_url or not settings.supabase_service_role_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Supabase Auth not configured (set SUPABASE_URL + service-role key).",
         )
-    # 1. Create the auth user.
-    res = client.sign_up({"email": email, "password": password})
-    if getattr(res, "error", None):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(res.error))
-    user = res.user or {}
-    auth_id = user.get("id")
+    # 1. Create the auth user via the GoTrue admin API (service-role key).
+    import requests
+
+    headers = {
+        "Authorization": f"Bearer {settings.supabase_service_role_key}",
+        "apikey": settings.supabase_service_role_key,
+        "Content-Type": "application/json",
+    }
+    try:
+        r = requests.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/admin/users",
+            headers=headers,
+            json={"email": email, "password": password, "email_confirm": True},
+            timeout=30,
+        )
+    except requests.RequestException as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Supabase unreachable: {e}")
+    if r.status_code not in (200, 201):
+        # 422 often means "already exists" — surface a clean message.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Supabase signup failed ({r.status_code}): {r.text[:200]}",
+        )
+    auth_id = r.json().get("id")
     if not auth_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Supabase did not return a user id.")
 

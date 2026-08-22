@@ -80,8 +80,7 @@ export default function AdminLoginPage() {
                   Sign in
                 </Button>
                 <p className="text-xs text-slate-400 text-center">
-                  No account?{" "}
-                  <a className="text-sky-600 underline" href="/signup">Create one</a>
+                  Admin access is restricted to the Oxiverse team.
                 </p>
               </>
             ) : (

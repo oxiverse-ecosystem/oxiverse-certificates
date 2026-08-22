@@ -96,5 +96,19 @@ check("/auth/me returns recipient_user_id", r200.status_code == 200 and r200.jso
 r401 = client.get("/auth/me")
 check("/auth/me 401 without token", r401.status_code == 401, r401.status_code)
 
+print("== HTTP: /auth/signup allowlist enforced ==")
+# auth_test sets supabase_jwt_secret so auth_enabled() may be True; the allowlist
+# check runs before any Supabase client creation, so it gates regardless.
+r_intruder = client.post(
+    "/auth/signup",
+    json={"email": "intruder@evil.com", "password": "xK8m2!vQpL9@zT3w", "recipient_user_id": "usr_x", "display_name": "x"},
+)
+check("non-allowlisted signup blocked (403)", r_intruder.status_code == 403, r_intruder.status_code)
+r_allow = client.post(
+    "/auth/signup",
+    json={"email": "likhith@oxiverse.com", "password": "xK8m2!vQpL9@zT3w", "recipient_user_id": "usr_x", "display_name": "x"},
+)
+check("allowlisted signup NOT blocked by allowlist (not 403)", r_allow.status_code != 403, r_allow.status_code)
+
 print(f"\n==== PHASE5 AUTH RESULT: {passed} passed, {failed} failed ====")
 sys.exit(1 if failed else 0)

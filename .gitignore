@@ -4,6 +4,7 @@
 **/.env
 **/*.pem
 **/issuer_key.pem
+**/secrets/
 
 # Python
 **/__pycache__/

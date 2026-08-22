@@ -53,6 +53,16 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     supabase_jwt_secret: str = ""  # used to verify user JWTs server-side
 
+    # Closed admin allowlist: only these emails may hold a Supabase account.
+    # Public signup MUST also be disabled in the Supabase dashboard; this is
+    # defense-in-depth so the backend refuses non-allowlisted signups even if
+    # the dashboard toggle is ever re-enabled.
+    admin_allowlist: list[str] = [
+        "prasanna@oxiverse.com",
+        "likhith@oxiverse.com",
+        "niranjan@oxiverse.com",
+    ]
+
     template_dir: Path = BACKEND_DIR / "app" / "templates"
     output_dir: str = str(BACKEND_DIR / "output")
 
