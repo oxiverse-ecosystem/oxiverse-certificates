@@ -72,7 +72,6 @@ class Settings(BaseSettings):
     ]
 
     template_dir: Path = BACKEND_DIR / "app" / "templates"
-    output_dir: str = str(BACKEND_DIR / "output")
 
 
 settings = Settings()

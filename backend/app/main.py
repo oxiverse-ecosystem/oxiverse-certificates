@@ -82,16 +82,9 @@ def get_db() -> Session:
 @app.post("/admin/certificates", summary="Issue a certificate (admin only)")
 def admin_issue(req: IssueRequest, db: Session = Depends(get_db),
                 _admin: str = Depends(require_admin)):
+    # Artifacts (SVG/PDF) are derived on demand from the Certificate row + signed
+    # VC — never persisted to disk. See /download.* routes.
     result = svc.issue_certificate(db, req)
-    # Persist artifacts for download endpoints.
-    os.makedirs(settings.output_dir, exist_ok=True)
-    cid = result["certificate_id"]
-    if result.get("svg"):
-        with open(os.path.join(settings.output_dir, f"{cid}.svg"), "w", encoding="utf-8") as f:
-            f.write(result["svg"])
-    if result.get("pdf_bytes"):
-        with open(os.path.join(settings.output_dir, f"{cid}.pdf"), "wb") as f:
-            f.write(result["pdf_bytes"])
     return {
         "certificate_id": result["certificate_id"],
         "credential_id": result["credential_id"],
@@ -393,14 +386,12 @@ def holder_login_verify(body: WebAuthnLoginIn, user: SupabaseUser = Depends(get_
 @app.get("/admin/certificates/{certificate_id}/download.pdf")
 def download_pdf(certificate_id: str, db: Session = Depends(get_db),
                  _admin: str = Depends(require_admin_flex)):
-    path = os.path.join(settings.output_dir, f"{certificate_id}.pdf")
-    if not os.path.exists(path):
-        # Lazy regeneration: re-render from the stored Certificate + signed VC.
-        svc.regenerate_artifacts(certificate_id, db)
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="PDF not generated")
+    # Render on the fly from the stored Certificate row + signed VC (no disk cache).
+    svg, pdf = svc.render_artifacts(certificate_id, db)
+    if not pdf:
+        raise HTTPException(status_code=500, detail="PDF generation failed")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "pdf"})
-    return Response(content=open(path, "rb").read(), media_type="application/pdf",
+    return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f"attachment; filename={certificate_id}.pdf",
                              "Cache-Control": "no-store"})
 
@@ -408,13 +399,12 @@ def download_pdf(certificate_id: str, db: Session = Depends(get_db),
 @app.get("/admin/certificates/{certificate_id}/download.svg")
 def download_svg(certificate_id: str, db: Session = Depends(get_db),
                  _admin: str = Depends(require_admin_flex)):
-    path = os.path.join(settings.output_dir, f"{certificate_id}.svg")
-    if not os.path.exists(path):
-        svc.regenerate_artifacts(certificate_id, db)
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="SVG not generated")
+    # Render on the fly from the stored Certificate row + signed VC (no disk cache).
+    svg, pdf = svc.render_artifacts(certificate_id, db)
+    if not svg:
+        raise HTTPException(status_code=500, detail="SVG generation failed")
     svc.log_audit(db, "credential.downloaded", certificate_id, _admin, {"format": "svg"})
-    return Response(content=open(path, "r", encoding="utf-8").read(), media_type="image/svg+xml",
+    return Response(content=svg, media_type="image/svg+xml",
                     headers={"Cache-Control": "no-store"})
 
 

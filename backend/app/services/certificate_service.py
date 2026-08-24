@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import base64
 import datetime
-import os
 
 from sqlalchemy.orm import Session
 
@@ -179,13 +178,6 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
 
         svg = render_svg(svg_data)
         pdf = svg_to_pdf(svg)
-        # Persist render artifacts so admin download endpoints can serve them.
-        os.makedirs(settings.output_dir, exist_ok=True)
-        with open(os.path.join(settings.output_dir, f"{certificate_id}.svg"), "w", encoding="utf-8") as fh:
-            fh.write(svg)
-        if pdf:
-            with open(os.path.join(settings.output_dir, f"{certificate_id}.pdf"), "wb") as fh:
-                fh.write(pdf)
     except Exception as e:  # rendering must never break issuance
         svg, pdf = "", b""
         _audit(db, "certificate.render_failed", certificate_id, "system", {"error": str(e)})
@@ -203,13 +195,12 @@ def issue_certificate(db: Session, req: IssueRequest) -> dict:
     }
 
 
-def regenerate_artifacts(certificate_id: str, db: Session) -> tuple[str, bytes]:
-    """Re-render SVG+PDF for an already-issued cert whose on-disk file is missing.
+def render_artifacts(certificate_id: str, db: Session) -> tuple[str, bytes]:
+    """Render SVG+PDF for a cert on demand from the stored Certificate row + signed VC.
 
-    Source of truth: the Certificate row + the stored signed Credential JSON (VC).
-    Used by the admin download endpoints so certs issued before on-disk persistence
-    (or whose files were cleaned) can still be downloaded. Never re-signs — the VC
-    is reused as-is.
+    Artifacts are never persisted to disk — the DB is the source of truth and the
+    visual layer is fully derivable. Never re-signs — the VC is reused as-is.
+    Returns (svg_text, pdf_bytes); either may be empty on render failure.
     """
     import json
 
@@ -232,12 +223,14 @@ def regenerate_artifacts(certificate_id: str, db: Session) -> tuple[str, bytes]:
     if isinstance(issued, datetime.datetime):
         issued_date = issued.strftime("%d %B %Y")
     else:
-        issued_date = str(issued or "")
+        # stored as an ISO string (possibly with microseconds / tz) -> pretty it
+        issued_date = _pretty_date(str(issued or ""))
 
     svg_data = {
         "recipient_name": cert.recipient_name,
         "achievement_title": vc.get("name", ""),
         "achievement_description": vc.get("description", ""),
+        "certificate_id": cert.certificate_id,  # serial shown in the CREDENTIAL_ID slot
         "issued_date": issued_date,
         "issuer_name": settings.issuer_name,
         "issuer_legal_name": settings.issuer_legal_name,
@@ -257,14 +250,6 @@ def regenerate_artifacts(certificate_id: str, db: Session) -> tuple[str, bytes]:
 
     svg = render_svg(svg_data)
     pdf = svg_to_pdf(svg)
-    os.makedirs(settings.output_dir, exist_ok=True)
-    svg_path = os.path.join(settings.output_dir, f"{certificate_id}.svg")
-    pdf_path = os.path.join(settings.output_dir, f"{certificate_id}.pdf")
-    with open(svg_path, "w", encoding="utf-8") as fh:
-        fh.write(svg)
-    if pdf:
-        with open(pdf_path, "wb") as fh:
-            fh.write(pdf)
     return svg, pdf
 
 
