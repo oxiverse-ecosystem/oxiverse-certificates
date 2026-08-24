@@ -337,3 +337,57 @@ export async function authMe(): Promise<{ recipient_user_id: string | null; emai
   return jsonOrThrow(res);
 }
 
+// --- Admin audit + stats (read-only dashboard surfaces) -----------------
+export interface AuditEvent {
+  id: number;
+  action: string;
+  certificate_id: string | null;
+  actor: string | null;
+  detail: string | null;
+  created_at: string | null;
+}
+
+export async function listAudit(limit = 100): Promise<AuditEvent[]> {
+  const res = await apiFetch(
+    `${API_BASE}/admin/audit?limit=${limit}`,
+    { headers: { Authorization: await authHeader() } }
+  );
+  return jsonOrThrow(res);
+}
+
+export interface AdminStats {
+  total: number;
+  active: number;
+  suspended: number;
+  revoked: number;
+  expired: number;
+  by_type: Record<string, number>;
+  recent: { certificate_id: string; recipient_name: string; issued_at: string; status: string }[];
+}
+
+// Derived client-side from the certificates list (backend has no /admin/stats
+// endpoint yet). Cheap and accurate for the scale this console handles.
+export async function getStats(): Promise<AdminStats> {
+  const certs = await listCertificates();
+  const by_type: Record<string, number> = {};
+  for (const c of certs) by_type[c.certificate_type] = (by_type[c.certificate_type] || 0) + 1;
+  const recent = [...certs]
+    .sort((a, b) => (b.issued_at || "").localeCompare(a.issued_at || ""))
+    .slice(0, 5)
+    .map((c) => ({
+      certificate_id: c.certificate_id,
+      recipient_name: c.recipient_name,
+      issued_at: c.issued_at,
+      status: c.status,
+    }));
+  return {
+    total: certs.length,
+    active: certs.filter((c) => c.status === "ACTIVE").length,
+    suspended: certs.filter((c) => c.status === "SUSPENDED").length,
+    revoked: certs.filter((c) => c.status === "REVOKED").length,
+    expired: certs.filter((c) => c.status === "EXPIRED").length,
+    by_type,
+    recent,
+  };
+}
+

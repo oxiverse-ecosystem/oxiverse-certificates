@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, ShieldCheck } from "lucide-react";
+import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Brand } from "@/components/Brand";
 import { adminCheck, adminLogin } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
@@ -18,6 +19,7 @@ export default function AdminLoginPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!ready) return;
     if (user) {
       router.replace("/admin/dashboard");
       return;
@@ -25,7 +27,7 @@ export default function AdminLoginPage() {
     adminCheck().then((ok) => {
       if (ok) router.replace("/admin/dashboard");
     });
-  }, [router, user]);
+  }, [router, user, ready]);
 
   async function submitSupabase() {
     setBusy(true);
@@ -46,18 +48,19 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+    <div className="min-h-screen oxi-bg-surface flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="text-center mb-6">
-          <ShieldCheck className="mx-auto mb-2 h-8 w-8 text-sky-500" />
-          <div className="font-bold tracking-widest text-sky-500 text-xl">OXIVERSE</div>
-          <p className="text-slate-500 text-sm mt-1">Admin sign in</p>
+          <Brand height={26} className="justify-center" />
+          <p className="oxi-text-on-variant text-sm mt-2">Admin sign in</p>
         </div>
         <Card>
           <CardContent className="p-6 space-y-4">
-            {enabled ? (
+            {!ready ? (
+              <p className="text-sm oxi-text-on-variant text-center">Loading…</p>
+            ) : enabled ? (
               <>
-                <div className="flex items-center gap-2 text-slate-500 text-sm">
+                <div className="flex items-center gap-2 oxi-text-on-variant text-sm">
                   <Lock className="h-4 w-4" /> Supabase account
                 </div>
                 <input
@@ -65,27 +68,27 @@ export default function AdminLoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@oxiverse.com"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-sky-500"
+                  className="w-full rounded-md border oxi-border-outline px-3 py-2 text-sm outline-none focus:border-[#006a61]"
                 />
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="password"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-sky-500"
+                  className="w-full rounded-md border oxi-border-outline px-3 py-2 text-sm outline-none focus:border-[#006a61]"
                   onKeyDown={(e) => e.key === "Enter" && submitSupabase()}
                 />
                 {error && <p className="text-sm text-red-600">{error}</p>}
-                <Button variant="primary" className="w-full" disabled={busy || !email || !password} onClick={submitSupabase}>
+                <Button variant="primary" className="w-full oxi-btn-primary" disabled={busy || !email || !password} onClick={submitSupabase}>
                   Sign in
                 </Button>
-                <p className="text-xs text-slate-400 text-center">
+                <p className="text-xs oxi-text-on-variant text-center">
                   Admin access is restricted to the Oxiverse team.
                 </p>
               </>
             ) : (
               <>
-                <div className="flex items-center gap-2 text-slate-500 text-sm">
+                <div className="flex items-center gap-2 oxi-text-on-variant text-sm">
                   <Lock className="h-4 w-4" /> Issuer admin token (PoC mode)
                 </div>
                 <input
@@ -93,14 +96,14 @@ export default function AdminLoginPage() {
                   value={devToken}
                   onChange={(e) => setDevToken(e.target.value)}
                   placeholder="admin_api_token"
-                  className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-sky-500"
+                  className="w-full rounded-md border oxi-border-outline px-3 py-2 text-sm outline-none focus:border-[#006a61]"
                   onKeyDown={(e) => e.key === "Enter" && submitDev()}
                 />
                 {error && <p className="text-sm text-red-600">{error}</p>}
-                <Button variant="primary" className="w-full" disabled={busy || !devToken} onClick={submitDev}>
+                <Button variant="primary" className="w-full oxi-btn-primary" disabled={busy || !devToken} onClick={submitDev}>
                   Sign in
                 </Button>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs oxi-text-on-variant">
                   Backend (FastAPI) is the trust layer. The token is verified server-side.
                 </p>
               </>

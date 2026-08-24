@@ -15,9 +15,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  useAuth,
-} from "@/lib/auth-context";
+import { InternShell } from "@/components/AppShell";
+import { useAuth } from "@/lib/auth-context";
 import {
   authMe,
   listHolderCertificates,
@@ -98,101 +97,83 @@ export default function InternDashboard() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="font-bold tracking-widest text-sky-500 text-xl">OXIVERSE</div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-slate-500">{user?.email || "Intern"}</span>
-            <Button variant="ghost" size="sm" onClick={logout}>
-              <LogOut className="h-4 w-4" /> Logout
-            </Button>
-          </div>
-        </div>
-      </header>
-
+    <InternShell>
       {uid && (
-        <div className="bg-slate-100 border-b border-slate-200">
-          <div className="max-w-5xl mx-auto px-6 py-2 flex items-center gap-2 text-xs text-slate-500">
-            <span className="font-medium text-slate-600">Your recipient ID:</span>
-            <code className="font-mono text-slate-700">{uid}</code>
+        <div className="oxi-bg-container border oxi-border-outline rounded-xl mb-6">
+          <div className="px-4 py-2 flex items-center gap-2 text-xs oxi-text-on-variant">
+            <span className="font-medium oxi-text-on">Your recipient ID:</span>
+            <code className="font-mono text-[#11203a]">{uid}</code>
           </div>
         </div>
       )}
 
-      <main className="max-w-5xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">My Credentials</h1>
-            <p className="text-sm text-slate-500">
-              Your certificates, owned by your Oxiverse account.
-            </p>
-          </div>
-          <Button variant="primary" onClick={enrollPasskey} disabled={enrolling}>
-            <KeyRound className="h-4 w-4" /> {enrolling ? "Enrolling…" : "Add Passkey"}
-          </Button>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold oxi-text-on">My Credentials</h1>
+          <p className="text-sm oxi-text-on-variant">Your certificates, owned by your Oxiverse account.</p>
         </div>
+        <Button className="oxi-btn-primary" onClick={enrollPasskey} disabled={enrolling}>
+          <KeyRound className="h-4 w-4" /> {enrolling ? "Enrolling…" : "Add Passkey"}
+        </Button>
+      </div>
 
-        {passkeyMsg && (
-          <div className={`mb-4 rounded-md border p-3 text-sm ${passkeyMsg.ok ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-red-50 border-red-200 text-red-700"}`}>
-            {passkeyMsg.text}
-          </div>
-        )}
+      {passkeyMsg && (
+        <div className={`mb-4 rounded-md border p-3 text-sm ${passkeyMsg.ok ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-red-50 border-red-200 text-red-700"}`}>
+          {passkeyMsg.text}
+        </div>
+      )}
 
-        {loading ? (
-          <p className="text-slate-400">Loading…</p>
-        ) : certs.length === 0 ? (
-          <Card>
-            <CardContent className="p-8 text-center text-slate-400">
-              No certificates issued to you yet.
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="grid gap-4">
-            {certs.map((c) => (
-              <Card key={c.certificate_id}>
-                <CardContent className="p-5 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-slate-900 font-medium">
-                      <Award className="h-4 w-4 text-sky-500" /> {c.recipient_name}
-                    </div>
-                    <div className="text-sm text-slate-500 mt-1">{c.certificate_type}</div>
-                    <div className="flex items-center gap-2 text-xs text-slate-400 mt-1">
-                      <Calendar className="h-3 w-3" /> Issued {fmt(c.issued_at)}
-                    </div>
-                    <div className="mt-1">
-                      <StatusBadge status={c.status} />
-                    </div>
+      {loading ? (
+        <p className="oxi-text-on-variant">Loading…</p>
+      ) : certs.length === 0 ? (
+        <Card>
+          <CardContent className="p-8 text-center oxi-text-on-variant">No certificates issued to you yet.</CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-4">
+          {certs.map((c) => (
+            <Card key={c.certificate_id}>
+              <CardContent className="p-5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 oxi-text-on font-medium">
+                    <Award className="h-4 w-4 text-[#006a61]" /> {c.recipient_name}
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" title="Download PDF" onClick={() => download(c.certificate_id, "pdf")}>
-                      <Download className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="sm" title="Download SVG" onClick={() => download(c.certificate_id, "svg")}>
-                      <FileImage className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="sm" title="Download Credential JSON" onClick={() => download(c.certificate_id, "json")}>
-                      <FileJson className="h-4 w-4" />
-                    </Button>
+                  <div className="text-sm oxi-text-on-variant mt-1">{c.certificate_type}</div>
+                  <div className="flex items-center gap-2 text-xs oxi-text-on-variant mt-1">
+                    <Calendar className="h-3 w-3" /> Issued {fmt(c.issued_at)}
                   </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
+                  <div className="mt-1">
+                    <StatusBadge status={c.status} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="sm" title="Download PDF" onClick={() => download(c.certificate_id, "pdf")}>
+                    <Download className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="sm" title="Download SVG" onClick={() => download(c.certificate_id, "svg")}>
+                    <FileImage className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="sm" title="Download Credential JSON" onClick={() => download(c.certificate_id, "json")}>
+                    <FileJson className="h-4 w-4" />
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
-        <p className="mt-8 text-xs text-slate-400 flex items-center gap-1">
-          <ShieldCheck className="h-3 w-3" /> Save your passkey to any authenticator — Windows Hello, Touch ID, your phone, or a passkey manager (Proton Pass, Bitwarden, Google).
-        </p>
-      </main>
-    </div>
+      <p className="mt-8 text-xs oxi-text-on-variant flex items-center gap-1">
+        <ShieldCheck className="h-3 w-3" /> Save your passkey to any authenticator — Windows Hello, Touch ID, your phone, or a passkey manager (Proton Pass, Bitwarden, Google).
+      </p>
+    </InternShell>
   );
 }
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
-    ACTIVE: "bg-emerald-100 text-emerald-700",
-    SUSPENDED: "bg-amber-100 text-amber-700",
+    ACTIVE: "bg-[#E6F4EA] text-[#137333]",
+    SUSPENDED: "bg-[#FFF3E0] text-[#E65100]",
     REVOKED: "bg-red-100 text-red-700",
     EXPIRED: "bg-slate-200 text-slate-600",
   };

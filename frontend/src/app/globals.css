@@ -1,8 +1,50 @@
 @import "tailwindcss";
 
+/* Tailwind v4 dark mode: toggle via a `.dark` class on <html> (class strategy),
+   controlled by ThemeProvider. Avoids the media-query trap and is SSR-safe. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   :root {
     color-scheme: light;
+    /* Oxiverse brand palette — derived from the Stitch "Modern Web UI Generator"
+       design language: deep navy primary, teal secondary, soft blue surface. */
+    --oxi-primary: #11203a;        /* deep navy — sidebar, headings, primary buttons */
+    --oxi-primary-600: #1c2f52;
+    --oxi-secondary: #006a61;      /* teal — accents, active states, links */
+    --oxi-secondary-600: #005049;
+    --oxi-surface: #f8f9ff;        /* app background */
+    --oxi-surface-raised: #ffffff;
+    --oxi-surface-container: #eef3ff; /* card / sidebar surface */
+    --oxi-surface-container-2: #e3ecff;
+    --oxi-outline: #c6c6cd;
+    --oxi-outline-variant: #dbe3f2;
+    --oxi-on-surface: #0b1c30;
+    --oxi-on-surface-variant: #4a5468;
+    --oxi-on-primary: #ffffff;
+    --oxi-on-secondary: #ffffff;
+    --oxi-card-bg: #ffffff;
+  }
+
+  /* Dark theme — flipped palette. The logo stays multicolor; the wordmark is
+     flipped to white via .oxi-wordmark (see below). */
+  .dark {
+    color-scheme: dark;
+    --oxi-primary: #e6ecf5;        /* near-white headings/buttons on dark */
+    --oxi-primary-600: #c2cee0;
+    --oxi-secondary: #4fd1c5;      /* brighter teal for contrast on dark */
+    --oxi-secondary-600: #38b2a8;
+    --oxi-surface: #0b1220;        /* deep navy app background */
+    --oxi-surface-raised: #131c2e;
+    --oxi-surface-container: #1a2236;
+    --oxi-surface-container-2: #232e47;
+    --oxi-outline: #2c3650;
+    --oxi-outline-variant: #28324b;
+    --oxi-on-surface: #e8eef7;
+    --oxi-on-surface-variant: #9aa6bd;
+    --oxi-on-primary: #0b1220;
+    --oxi-on-secondary: #0b1220;
+    --oxi-card-bg: #131c2e;
   }
 
   html,
@@ -13,19 +55,88 @@
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
-    font-family:
-      ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica,
-      Arial, "Apple Color Emoji", "Segoe UI Emoji";
+    @apply antialiased;
+    background-color: var(--oxi-surface);
+    color: var(--oxi-on-surface);
+    font-family: var(--font-hanken), ui-sans-serif, system-ui, -apple-system,
+      "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 
   * {
-    @apply border-slate-200;
+    border-color: var(--oxi-outline-variant);
   }
 }
 
 @layer components {
   .oxi-card {
-    @apply rounded-xl border border-slate-200 bg-white shadow-sm;
+    border-radius: 0.75rem;
+    border: 1px solid var(--oxi-outline-variant);
+    background-color: var(--oxi-card-bg);
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  }
+
+  /* Wordmark flips from black (light) to white (dark). The SVG fill is #000000,
+     so inverting it renders white on dark backgrounds. */
+  .oxi-wordmark {
+    filter: none;
+  }
+  .dark .oxi-wordmark {
+    filter: invert(100%);
+  }
+
+  /* Brand button tones used by the Stitch-style AppShell */
+  .oxi-btn-primary {
+    background-color: var(--oxi-primary);
+    color: var(--oxi-on-primary);
+  }
+  .oxi-btn-primary:hover {
+    background-color: var(--oxi-primary-600);
+  }
+  .oxi-btn-secondary {
+    background-color: var(--oxi-secondary);
+    color: var(--oxi-on-secondary);
+  }
+  .oxi-btn-secondary:hover {
+    background-color: var(--oxi-secondary-600);
+  }
+
+  /* Sidebar nav item */
+  .oxi-nav-item {
+    @apply flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all;
+    color: var(--oxi-on-surface-variant);
+  }
+  .oxi-nav-item:hover {
+    background-color: var(--oxi-surface-container);
+    color: var(--oxi-on-surface);
+  }
+  .oxi-nav-item-active {
+    background-color: var(--oxi-surface-container-2);
+    color: var(--oxi-primary);
+  }
+
+  .oxi-kpi {
+    @apply rounded-xl border p-4 flex flex-col gap-2;
+    border-color: var(--oxi-outline-variant);
+    background-color: var(--oxi-card-bg);
+  }
+
+  /* Utility classes mapping Oxiverse tokens to CSS vars (dark-mode aware).
+     Used to replace hardcoded hex utilities like bg-[#f8f9ff] / text-[#4a5468]. */
+  .oxi-bg-surface { background-color: var(--oxi-surface); }
+  .oxi-bg-raised { background-color: var(--oxi-surface-raised); }
+  .oxi-bg-container { background-color: var(--oxi-surface-container); }
+  .oxi-bg-container-2 { background-color: var(--oxi-surface-container-2); }
+  .oxi-text-on { color: var(--oxi-on-surface); }
+  .oxi-text-on-variant { color: var(--oxi-on-surface-variant); }
+  .oxi-border-outline { border-color: var(--oxi-outline-variant); }
+
+  .oxi-icon-btn {
+    @apply inline-flex items-center justify-center h-9 w-9 rounded-lg transition-colors;
+    color: var(--oxi-on-surface-variant);
+    background-color: var(--oxi-surface-container);
+  }
+  .oxi-icon-btn:hover {
+    color: var(--oxi-on-surface);
+    background-color: var(--oxi-surface-container-2);
   }
 }

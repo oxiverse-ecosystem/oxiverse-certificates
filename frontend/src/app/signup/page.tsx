@@ -2,17 +2,17 @@
 
 import { ShieldCheck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Brand } from "@/components/Brand";
 import { useAuth } from "@/lib/auth-context";
 
 export default function SignupPage() {
   const { enabled } = useAuth();
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+    <div className="min-h-screen oxi-bg-surface flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="text-center mb-6">
-          <ShieldCheck className="mx-auto mb-2 h-8 w-8 text-sky-500" />
-          <div className="font-bold tracking-widest text-sky-500 text-xl">OXIVERSE</div>
-          <p className="text-slate-500 text-sm mt-1">Account access</p>
+          <Brand height={26} className="justify-center" />
+          <p className="oxi-text-on-variant text-sm mt-2">Account access</p>
         </div>
         <Card>
           <CardContent className="p-6 text-sm text-slate-600 space-y-2">
