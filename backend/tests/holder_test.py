@@ -194,5 +194,29 @@ n = db.query(models.AuditEvent).filter_by(action="holder.verified").count()
 db.close()
 check("holder.verified audit row exists", n >= 1, f"count={n}")
 
+print("== CRITICAL: holder A verifies a CERT ISSUED TO B -> REJECTED ==")
+# Issue a second cert to a DIFFERENT holder, then have holder A (usr_attacker,
+# which already has a passkey from the RLS test above) try to holder-verify it.
+r2 = client.post(
+    "/admin/certificates",
+    headers=ADMIN,
+    json={
+        "recipient_id": "usr_victim",
+        "recipient_name": "Victim Holder",
+        "certificate_type": "participation",
+        "achievement": {"title": "Victim Test", "description": "x"},
+    },
+)
+cid_victim = r2.json()["certificate_id"]
+# attacker requests a login challenge as themselves, signs with their own key
+loA2 = client.post("/holder/webauthn/login/options", json={"recipient_user_id": "usr_attacker"})
+chA2 = loA2.json()["challenge"]
+assertionA2 = build_assertion(privA, credA, chA2)
+v4 = client.post(
+    "/holder/webauthn/login/verify",
+    json={"recipient_user_id": "usr_attacker", "certificate_id": cid_victim, "credential": assertionA2},
+)
+check("cross-cert holder-verify rejected (400)", v4.status_code == 400, v4.text[:200])
+
 print(f"\n==== HOLDER RESULT: {passed} passed, {failed} failed ====")
 sys.exit(1 if failed else 0)

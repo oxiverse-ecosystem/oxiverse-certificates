@@ -187,6 +187,16 @@ def verify_holder(
     if pk.recipient_user_id != recipient_user_id:
         raise ValueError("passkey does not belong to this holder")
 
+    # CRITICAL: the passkey only proves control of credentials issued to its
+    # OWNER. Without binding the passkey holder to the certificate's recipient,
+    # any verified holder could "holder-verify" a certificate issued to someone
+    # else. Reject if the cert was not issued to this passkey's holder.
+    cert = db.query(models.Certificate).filter_by(certificate_id=certificate_id).first()
+    if not cert:
+        raise ValueError("unknown certificate")
+    if cert.recipient_user_id != pk.recipient_user_id:
+        raise ValueError("passkey holder is not the recipient of this certificate")
+
     try:
         res = verify_authentication_response(
             credential=credential,

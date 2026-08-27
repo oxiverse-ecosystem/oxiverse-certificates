@@ -17,7 +17,7 @@ export default function HomePage() {
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
           <Brand height={22} />
           <Button variant="ghost" size="sm" onClick={() => router.push("/admin")}>
-            <Lock className="h-4 w-4" /> Admin
+            <Lock className="h-4 w-4" suppressHydrationWarning /> Admin
           </Button>
         </div>
       </header>
@@ -25,7 +25,7 @@ export default function HomePage() {
       <main className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-xl text-center">
           <div className="inline-flex items-center gap-2 mb-4 text-[#006a61]">
-            <ShieldCheck className="h-10 w-10" />
+            <ShieldCheck className="h-10 w-10" suppressHydrationWarning />
           </div>
           <h1 className="text-3xl font-bold oxi-text-on mb-2">
             Oxiverse Verifiable Credentials
@@ -38,7 +38,7 @@ export default function HomePage() {
           <Card>
             <CardContent className="p-6">
               <div className="flex items-center gap-2 mb-3 oxi-text-on-variant">
-                <ScanLine className="h-4 w-4" /> Verify by certificate ID
+                <ScanLine className="h-4 w-4" suppressHydrationWarning /> Verify by certificate ID
               </div>
               <div className="flex gap-2" suppressHydrationWarning>
                 <input

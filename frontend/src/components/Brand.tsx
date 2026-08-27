@@ -21,6 +21,7 @@ export function Brand({
       className={`oxi-wordmark ${className}`}
       style={{ height, width: "auto" }}
       priority
+      suppressHydrationWarning
     />
   );
 }
