@@ -382,6 +382,40 @@ def holder_login_verify(body: WebAuthnLoginIn, user: SupabaseUser = Depends(get_
         raise HTTPException(status_code=400, detail=str(e))
 
 
+# --- Public holder verification (Option B: passkey IS the identity) ------
+# No Supabase account required. The verifier opens a certificate (already a
+# public resource) and proves control with the recipient's passkey. The server
+# derives the recipient from the certificate, scopes the WebAuthn challenge to
+# that recipient's passkeys, and verify_holder enforces that the presented
+# passkey belongs to the certificate's recipient. Secure because the passkey
+# private key never leaves the device and the assertion is cryptographically
+# bound to the recipient — there is no account/session to spoof.
+@app.post("/holder/webauthn/public/options")
+def holder_public_options(body: dict, db: Session = Depends(get_db)):
+    certificate_id = body.get("certificate_id")
+    if not certificate_id:
+        raise HTTPException(status_code=400, detail="certificate_id required")
+    cert = db.query(models.Certificate).filter_by(certificate_id=certificate_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    # Scoped challenge: only the recipient's passkeys are allowed credentials.
+    return authentication_options(cert.recipient_user_id, db)
+
+
+@app.post("/holder/webauthn/public/verify")
+def holder_public_verify(body: WebAuthnLoginIn, db: Session = Depends(get_db)):
+    certificate_id = body.certificate_id
+    cert = db.query(models.Certificate).filter_by(certificate_id=certificate_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    # Identity is derived from the certificate, never trusted from the client body.
+    recipient_user_id = cert.recipient_user_id
+    try:
+        return verify_holder(db, recipient_user_id, certificate_id, body.credential)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 # --- Downloads ----------------------------------------------------------
 @app.get("/admin/certificates/{certificate_id}/download.pdf")
 def download_pdf(certificate_id: str, db: Session = Depends(get_db),

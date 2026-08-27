@@ -20,14 +20,12 @@ import { startAuthentication } from "@simplewebauthn/browser";
 import {
   verifyCertificate,
   qrUrl,
-  holderLoginOptions,
-  holderLoginVerify,
-  authMe,
+  holderPublicOptions,
+  holderPublicVerify,
   type VerificationResult,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Brand } from "@/components/Brand";
-import { useAuth } from "@/lib/auth-context";
 
 type State =
   | { kind: "loading" }
@@ -154,7 +152,11 @@ function ResultView({ data }: { data: VerificationResult }) {
           </Button>
         </div>
         {showHolder && (
-          <HolderModal certificateId={data.certificate_id} onClose={() => setShowHolder(false)} />
+          <HolderModal
+            certificateId={data.certificate_id}
+            recipientName={data.recipient_name}
+            onClose={() => setShowHolder(false)}
+          />
         )}
       </div>
     </div>
@@ -163,50 +165,41 @@ function ResultView({ data }: { data: VerificationResult }) {
 
 function HolderModal({
   certificateId,
+  recipientName,
   onClose,
 }: {
   certificateId: string;
+  recipientName: string;
   onClose: () => void;
 }) {
-  const { enabled } = useAuth();
-  const [uid, setUid] = useState("");
   const [status, setStatus] = useState<"idle" | "working" | "verified" | "error">("idle");
   const [msg, setMsg] = useState("");
   const [verifiedAt, setVerifiedAt] = useState("");
 
-  useEffect(() => {
-    if (!enabled) return;
-    authMe()
-      .then((me) => {
-        if (me.recipient_user_id) setUid(me.recipient_user_id);
-        else setMsg("Sign in with your Oxiverse intern account to verify.");
-      })
-      .catch(() => setMsg("Sign in with your Oxiverse intern account to verify."));
-  }, [enabled]);
-
   async function run() {
-    if (!uid) {
-      setStatus("error");
-      setMsg("Sign in with your Oxiverse intern account first.");
-      return;
-    }
     setStatus("working");
     setMsg("Awaiting your passkey…");
     try {
-      const options = await holderLoginOptions(uid);
+      const options = await holderPublicOptions(certificateId);
       const credential = await startAuthentication({ optionsJSON: options } as any);
-      const result = await holderLoginVerify(uid, certificateId, credential);
+      const result = await holderPublicVerify(certificateId, credential);
       if (result.holder_verified) {
         setStatus("verified");
         setVerifiedAt(result.verified_at);
-        setMsg(`Holder verified: ${result.recipient_user_id}`);
+        setMsg(`${recipientName} verified as the holder`);
       } else {
         setStatus("error");
         setMsg("Holder verification failed.");
       }
     } catch (e: any) {
       setStatus("error");
-      setMsg(String(e?.message || e));
+      // Surface a useful message: WebAuthn "cancelled" vs real failures.
+      const raw = String(e?.message || e);
+      if (/cancel|abort|user|declin|not allowed/i.test(raw)) {
+        setMsg("Passkey prompt cancelled or no passkey found for this credential.");
+      } else {
+        setMsg(raw);
+      }
     }
   }
 
@@ -221,16 +214,11 @@ function HolderModal({
           <span className="font-semibold oxi-text-on">Verify Holder</span>
         </div>
         <p className="text-sm oxi-text-on-variant mb-3">
-          Prove control of this credential with your passkey. Separate from certificate authenticity.
+          Prove you are the holder of this credential with your passkey. No account sign-in required — the passkey itself is your identity.
         </p>
-        {!uid && (
-          <div className="mb-3 rounded-md bg-amber-50 border border-amber-200 p-3 text-sm text-amber-700">
-            {msg || "Sign in with your Oxiverse intern account to continue."}
-          </div>
-        )}
         <div className="mt-3 flex items-center justify-between">
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button className="oxi-btn-primary" size="sm" disabled={status === "working" || !uid} onClick={run}>
+          <Button className="oxi-btn-primary" size="sm" disabled={status === "working"} onClick={run}>
             {status === "working" ? "Verifying…" : "Verify with Passkey"}
           </Button>
         </div>
@@ -239,7 +227,7 @@ function HolderModal({
             ✓ HOLDER VERIFIED — {verifiedAt ? new Date(verifiedAt).toLocaleString() : ""}
           </div>
         )}
-        {status === "error" && uid && (
+        {status === "error" && (
           <div className="mt-3 rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-700">{msg}</div>
         )}
       </div>

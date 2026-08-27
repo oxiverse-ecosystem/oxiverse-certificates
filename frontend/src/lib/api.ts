@@ -276,6 +276,30 @@ export async function holderLoginVerify(
   return jsonOrThrow(res);
 }
 
+// --- Public holder verification (Option B: passkey IS the identity) ------
+// No Supabase sign-in required. The server derives the recipient from the
+// certificate and scopes the challenge to that recipient's passkeys.
+export async function holderPublicOptions(certificateId: string) {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/public/options`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ certificate_id: certificateId }),
+  });
+  return jsonOrThrow(res);
+}
+
+export async function holderPublicVerify(
+  certificateId: string,
+  credential: unknown
+): Promise<HolderVerifyResult> {
+  const res = await apiFetch(`${API_BASE}/holder/webauthn/public/verify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ certificate_id: certificateId, credential }),
+  });
+  return jsonOrThrow(res);
+}
+
 // --- Intern accounts (admin creates, intern logs in) ---------------------
 export interface InternSummary {
   email: string;
