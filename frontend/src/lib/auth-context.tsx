@@ -43,19 +43,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     const sb = getSupabase();
     if (!sb) {
       setReady(true);
       return;
     }
-    sb.auth.getSession().then(({ data }) => {
-      setUser(data.session ? { id: data.session.user.id, email: data.session.user.email } : null);
-      setReady(true);
-    });
-    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
-      setUser(session ? { id: session.user.id, email: session.user.email } : null);
-    });
-    return () => sub.subscription.unsubscribe();
+    // Flip `ready` immediately so the UI never hangs on "Loading…" if the
+    // Supabase client is slow, unreachable, or throws during init. The session
+    // (if any) is read afterwards and only populates the user state.
+    setReady(true);
+    try {
+      sb.auth
+        .getSession()
+        .then(({ data }) => {
+          if (cancelled) return;
+          setUser(data.session ? { id: data.session.user.id, email: data.session.user.email } : null);
+        })
+        .catch(() => {
+          // Network/parse failure: stay logged-out, but the app must still render.
+          if (!cancelled) setUser(null);
+        });
+      const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+        setUser(session ? { id: session.user.id, email: session.user.email } : null);
+      });
+      return () => {
+        cancelled = true;
+        sub.subscription.unsubscribe();
+      };
+    } catch {
+      // Client init threw — leave user null, ready already true, app renders.
+      setUser(null);
+      return;
+    }
   }, []);
 
   async function signIn(email: string, password: string) {

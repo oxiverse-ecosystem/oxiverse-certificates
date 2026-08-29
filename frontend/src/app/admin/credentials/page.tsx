@@ -14,6 +14,7 @@ import {
   FileJson,
   FileImage,
   Calendar as CalendarIcon,
+  Trash2,
   UserPlus,
   KeyRound,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   downloadBlob,
   createIntern,
   listInterns,
+  deleteIntern,
   type CertificateSummary,
   type InternSummary,
 } from "@/lib/api";
@@ -286,6 +288,8 @@ function InternsSection({ onClose, onError }: { onClose: () => void; onError: (m
   const [interns, setInterns] = useState<InternSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -315,6 +319,22 @@ function InternsSection({ onClose, onError }: { onClose: () => void; onError: (m
       onError("Create intern failed: " + (e?.message || e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setDeletingId(id);
+    try {
+      const res = await deleteIntern(id);
+      setBanner(
+        `Intern deleted.\nID: ${id}\nCertificates removed: ${res?.certificates_deleted ?? 0}`
+      );
+      setConfirmId(null);
+      await refresh();
+    } catch (e: any) {
+      onError("Delete intern failed: " + (e?.message || e));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -356,18 +376,46 @@ function InternsSection({ onClose, onError }: { onClose: () => void; onError: (m
               <tr className="border-b border-slate-100 text-left text-slate-500">
                 <th className="p-3 font-medium">Name</th>
                 <th className="p-3 font-medium">Recipient ID</th>
+                <th className="p-3 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {interns.length === 0 && (
                 <tr>
-                  <td colSpan={2} className="p-4 text-center text-slate-400">No interns yet.</td>
+                  <td colSpan={3} className="p-4 text-center text-slate-400">No interns yet.</td>
                 </tr>
               )}
               {interns.map((i) => (
                 <tr key={i.recipient_user_id} className="border-b border-slate-50">
                   <td className="p-3">{i.display_name}</td>
                   <td className="p-3 font-mono text-xs">{i.recipient_user_id}</td>
+                  <td className="p-3 text-right">
+                    {confirmId === i.recipient_user_id ? (
+                      <div className="flex items-center justify-end gap-2">
+                        <span className="text-xs text-red-600">Delete all their certs?</span>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={deletingId === i.recipient_user_id}
+                          onClick={() => remove(i.recipient_user_id)}
+                        >
+                          {deletingId === i.recipient_user_id ? "Deleting…" : "Confirm"}
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => setConfirmId(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-red-600 hover:text-red-700"
+                        onClick={() => setConfirmId(i.recipient_user_id)}
+                      >
+                        <Trash2 className="h-4 w-4" /> Delete
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, ScanLine, Lock } from "lucide-react";
+import { ShieldCheck, ScanLine, Lock, Fingerprint } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Brand } from "@/components/Brand";
@@ -16,9 +16,14 @@ export default function HomePage() {
       <header className="border-b oxi-border-outline oxi-bg-raised">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
           <Brand height={22} />
-          <Button variant="ghost" size="sm" onClick={() => router.push("/admin")}>
-            <Lock className="h-4 w-4" suppressHydrationWarning /> Admin
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => router.push("/intern/login")}>
+              <Fingerprint className="h-4 w-4" suppressHydrationWarning /> Intern
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => router.push("/admin")}>
+              <Lock className="h-4 w-4" suppressHydrationWarning /> Admin
+            </Button>
+          </div>
         </div>
       </header>
 

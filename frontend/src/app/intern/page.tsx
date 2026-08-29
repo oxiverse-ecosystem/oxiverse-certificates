@@ -28,7 +28,7 @@ import {
 
 export default function InternDashboard() {
   const router = useRouter();
-  const { user, signOut, enabled } = useAuth();
+  const { user, signOut, enabled, ready } = useAuth();
   const [uid, setUid] = useState<string | null>(null);
   const [certs, setCerts] = useState<CertificateSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,7 +36,8 @@ export default function InternDashboard() {
   const [passkeyMsg, setPasskeyMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    if (!user && enabled) {
+    if (!ready) return;
+    if (!user) {
       router.replace("/intern/login");
       return;
     }

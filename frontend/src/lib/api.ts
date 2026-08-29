@@ -327,6 +327,14 @@ export async function listInterns(): Promise<InternSummary[]> {
   return jsonOrThrow(res);
 }
 
+export async function deleteIntern(recipientUserId: string): Promise<any> {
+  const res = await apiFetch(
+    `${API_BASE}/admin/interns/${encodeURIComponent(recipientUserId)}`,
+    { method: "DELETE", headers: { Authorization: await authHeader() } }
+  );
+  return jsonOrThrow(res);
+}
+
 export async function listHolderCertificates(recipientUserId: string): Promise<CertificateSummary[]> {
   const res = await apiFetch(
     `${API_BASE}/holder/${encodeURIComponent(recipientUserId)}/certificates`,

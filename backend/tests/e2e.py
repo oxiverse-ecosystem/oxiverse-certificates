@@ -172,5 +172,46 @@ check("SVG has no leaked internship placeholders",
                                   "{{MISSION_GIVEN}}", "{{KEY_CONTRIBUTIONS}}", "{{PROGRAM}}"]), "leak")
 check("SVG renders duration value", "6 months" in isvg, "duration missing")
 
+print("== 12. Delete intern cascades to certificates + signed credentials ==")
+# Create an intern profile + two certificates, then delete the intern and assert
+# that BOTH the profile and every cert/credential row are gone.
+import secrets as _secrets
+_del_uid = f"usr_del_{_secrets.token_hex(4)}"
+db = SessionLocal()
+db.add(models.Profile(id=_del_uid, recipient_user_id=_del_uid, display_name="Delete Me"))
+db.commit()
+db.close()
+for k in range(2):
+    ci = client.post("/admin/certificates", headers=ADMIN, json={
+        "recipient_id": _del_uid, "recipient_name": "Delete Me",
+        "certificate_type": "participation",
+        "achievement": {"title": f"Cert {k}"}})
+    check(f"seed cert {k} 200", ci.status_code == 200, ci.text)
+before = client.get(f"/holder/{_del_uid}/certificates")
+check("two certs before delete", before.status_code == 200 and len(before.json()) == 2, before.json())
+
+d = client.delete(f"/admin/interns/{_del_uid}", headers=ADMIN)
+check("delete intern 200", d.status_code == 200, d.text)
+check("delete reports 2 certs removed", d.json().get("certificates_deleted") == 2, d.json())
+
+# Profile gone.
+db = SessionLocal()
+prof = db.query(models.Profile).filter_by(recipient_user_id=_del_uid).first()
+check("profile deleted", prof is None, prof)
+# Certificates gone.
+certs = db.query(models.Certificate).filter_by(recipient_user_id=_del_uid).all()
+creds = db.query(models.Credential).join(models.Certificate, models.Credential.certificate_id == models.Certificate.certificate_id).filter(models.Certificate.recipient_user_id == _del_uid).all()
+db.close()
+check("certificate rows deleted", len(certs) == 0, len(certs))
+check("credential rows deleted", len(creds) == 0, len(creds))
+
+# Public verify now 404s (source of truth removed).
+vdel = client.get(f"/c/{ci.json().get('certificate_id')}")
+check("deleted cert verifies as 404", vdel.status_code == 404, vdel.status_code)
+
+# Deleting an unknown intern 404s.
+d404 = client.delete("/admin/interns/usr_does_not_exist", headers=ADMIN)
+check("delete unknown intern 404", d404.status_code == 404, d404.status_code)
+
 print(f"\n==== RESULT: {passed} passed, {failed} failed ====")
 sys.exit(1 if failed else 0)

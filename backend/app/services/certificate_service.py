@@ -389,6 +389,70 @@ def restore_certificate(db: Session, certificate_id: str, actor: str) -> bool:
     return True
 
 
+def delete_intern(db: Session, recipient_user_id: str, actor: str = "admin") -> dict:
+    """Prod-like intern removal.
+
+    Deletes the intern's ``Profile`` AND every artifact tied to that recipient:
+      - Certificate rows
+      - Credential rows (the signed Verifiable Credentials — the source of truth)
+      - Revocation rows
+      - VerificationSession rows (holder-verify challenges)
+      - Passkey rows (the recipient's WebAuthn credentials)
+      - AuditEvent rows that reference the deleted certificates
+
+    SQLite has no FK cascade by default, so children are deleted explicitly
+    before the parent profile. Returns a summary; ``found=False`` if the
+    recipient profile does not exist (caller should 404).
+    """
+    profile = (
+        db.query(models.Profile)
+        .filter(models.Profile.recipient_user_id == recipient_user_id)
+        .first()
+    )
+    if not profile:
+        return {"found": False}
+
+    certs = (
+        db.query(models.Certificate)
+        .filter(models.Certificate.recipient_user_id == recipient_user_id)
+        .all()
+    )
+    cert_ids = [c.certificate_id for c in certs]
+    n_certs = len(certs)
+
+    # Child rows first (SQLite has no FK cascade by default).
+    if cert_ids:
+        db.query(models.VerificationSession).filter(
+            models.VerificationSession.certificate_id.in_(cert_ids)
+        ).delete(synchronize_session=False)
+        db.query(models.Revocation).filter(
+            models.Revocation.certificate_id.in_(cert_ids)
+        ).delete(synchronize_session=False)
+        db.query(models.Credential).filter(
+            models.Credential.certificate_id.in_(cert_ids)
+        ).delete(synchronize_session=False)
+        db.query(models.AuditEvent).filter(
+            models.AuditEvent.certificate_id.in_(cert_ids)
+        ).delete(synchronize_session=False)
+
+    db.query(models.Certificate).filter(
+        models.Certificate.recipient_user_id == recipient_user_id
+    ).delete(synchronize_session=False)
+
+    # Passkeys + the profile (the recipient identity itself).
+    db.query(models.Passkey).filter(
+        models.Passkey.recipient_user_id == recipient_user_id
+    ).delete(synchronize_session=False)
+    db.delete(profile)
+
+    _audit(db, "intern.deleted", None, actor, {
+        "recipient_user_id": recipient_user_id,
+        "certificates_deleted": n_certs,
+    })
+    db.commit()
+    return {"found": True, "certificates_deleted": n_certs}
+
+
 # --- RLS-scoped holder access -------------------------------------------
 def list_for_holder(db: Session, recipient_user_id: str) -> list[models.Certificate]:
     """RLS: a holder sees ONLY their own certificates."""

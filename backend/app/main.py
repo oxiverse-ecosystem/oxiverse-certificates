@@ -250,6 +250,58 @@ def list_interns(db: Session = Depends(get_db), _admin: str = Depends(require_ad
     ]
 
 
+@app.delete("/admin/interns/{recipient_user_id}")
+def delete_intern_endpoint(
+    recipient_user_id: str,
+    db: Session = Depends(get_db),
+    _admin: str = Depends(require_admin_flex),
+):
+    """Delete an intern: cascade-remove their profile + all certificates and
+    signed credentials. Best-effort removes the linked Supabase auth user too
+    (prod parity) when configured — failures are logged, never fatal."""
+    profile = (
+        db.query(models.Profile)
+        .filter(models.Profile.recipient_user_id == recipient_user_id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Intern not found")
+    auth_id = profile.id  # Supabase auth.users.id (uuid)
+    result = svc.delete_intern(db, recipient_user_id, _admin)
+    _maybe_delete_supabase_auth_user(auth_id, recipient_user_id)
+    return {
+        "deleted": True,
+        "recipient_user_id": recipient_user_id,
+        "certificates_deleted": result["certificates_deleted"],
+    }
+
+
+def _maybe_delete_supabase_auth_user(auth_id: str, recipient_user_id: str) -> None:
+    """Best-effort removal of the Supabase auth user (prod parity).
+
+    Does nothing when Supabase is not configured. Failures are logged but never
+    raised — the local DB cleanup above always completes first.
+    """
+    if not (settings.supabase_url and settings.supabase_service_role_key):
+        return
+    import requests
+
+    try:
+        r = requests.delete(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/admin/users/{auth_id}",
+            headers={
+                "Authorization": f"Bearer {settings.supabase_service_role_key}",
+                "apikey": settings.supabase_service_role_key,
+            },
+            timeout=30,
+        )
+        logger.info(
+            "[INTERN-DELETE] Supabase user %s delete -> %s", auth_id, r.status_code
+        )
+    except requests.RequestException as e:
+        logger.warning("[INTERN-DELETE] Supabase user delete failed: %s", e)
+
+
 # --- Holder-scoped (RLS) ------------------------------------------------
 @app.get("/holder/{recipient_user_id}/certificates", response_model=list[CertificateSummary])
 def holder_list(recipient_user_id: str, db: Session = Depends(get_db),
